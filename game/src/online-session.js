@@ -2,7 +2,7 @@ import { ACTIONS, packInput, unpackInput, packState, validState, applyState } fr
 
 const byteCount = new TextEncoder();
 const MAX_BYTES = 2048, INPUT_MS = 1000 / 30, SNAPSHOT_MS = 50, BUFFER_MS = 100;
-const eventTypes = new Set(['kickoff', 'kick', 'pass', 'knock', 'steal', 'tackle', 'receive', 'catch', 'parry', 'goal', 'fulltime', 'replay', 'replayEnd', 'prayer', 'clash', 'maryBlock']);
+const eventTypes = new Set(['kickoff', 'kick', 'pass', 'knock', 'steal', 'tackle', 'receive', 'catch', 'parry', 'goal', 'fulltime', 'replay', 'replayEnd', 'prayer', 'clash', 'maryBlock', 'foul', 'setpiece', 'penaltyResult']);
 const neutral = () => ({ move: { x: 0, z: 0 }, aim: null, sprint: false, shootHeld: false, prayerHeld: false, autoRun: false });
 const clear = input => { for (const key of ACTIONS) input[key] = false; };
 const nextTick = (due, t, period) => due + period > t ? due + period : t + period;
@@ -27,6 +27,8 @@ function validEvent(e) {
   if (e.kind !== undefined && (typeof e.kind !== 'string' || e.kind.length > 16)) return false;
   if (e.human !== undefined && typeof e.human !== 'boolean') return false;
   if (e.jesus !== undefined && typeof e.jesus !== 'boolean') return false;
+  if ([e.penalty, e.scored].some(v => v !== undefined && typeof v !== 'boolean')) return false;
+  if (e.type === 'setpiece' && e.kind !== 'free' && e.kind !== 'penalty') return false;
   if (e.type === 'clash') {
     if ((e.attacker !== 0 && e.attacker !== 1) || e.defender !== 1 - e.attacker) return false;
   } else if (e.attacker !== undefined || e.defender !== undefined) {
@@ -211,7 +213,7 @@ export function createOnlineSession(socket, role, now = () => performance.now())
     hostEvent(event) {
       if (!host || !validEvent(event)) return;
       const out = { type: event.type };
-      for (const k of ['team', 'kind', 'human', 'from', 'to', 'attacker', 'defender', 'jesus', 'x', 'y', 'z']) {
+      for (const k of ['team', 'kind', 'human', 'from', 'to', 'attacker', 'defender', 'jesus', 'x', 'y', 'z', 'penalty', 'scored']) {
         if (event[k] !== undefined) out[k] = event[k];
       }
       send('event', out);

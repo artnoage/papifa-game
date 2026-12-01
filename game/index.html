@@ -28,6 +28,7 @@
       <h1 id="game-title" tabindex="-1"><span class="game-name">Papifa<span class="title-colon">:</span></span> <span class="game-subtitle">The orthodox way<br>to play soccer</span></h1>
       <nav class="title-actions" aria-label="Main menu">
         <button class="primary-action" type="button" id="new-game">New game <span aria-hidden="true">→</span></button>
+        <button type="button" class="menu-option" id="menu-gameplay" aria-describedby="versions-note">Gameplay <span id="gameplay-state"></span></button>
         <button type="button" class="menu-option" data-page="tutorial" id="menu-tutorial">Gamepad tutorial <span aria-hidden="true">↗</span></button>
         <button type="button" class="menu-option" data-page="controls">Controls <span aria-hidden="true">↗</span></button>
         <button type="button" class="menu-option" data-page="difficulty">Difficulty <span id="menu-level"></span></button>
@@ -45,16 +46,25 @@
     <section class="front-page setting-page" id="controls-page" aria-labelledby="controls-title" hidden>
       <h1 id="controls-title" tabindex="-1">Controls</h1>
       <p class="pad-advice" data-pad-advice>🎮 Papifa is made for a gamepad. Keyboard and mouse work, but it’s much harder. New to the pad? Try the <button type="button" class="link-button" data-page="tutorial">gamepad tutorial</button>.</p>
+      <fieldset id="controls-gameplay" class="gameplay-switch"><legend>Controls for</legend>
+        <label><input type="radio" name="controls-gameplay" value="arcade">Arcade</label>
+        <label><input type="radio" name="controls-gameplay" value="sim" checked>Simulation</label>
+      </fieldset>
       <div class="control-columns">
         <section><h2>On the pitch</h2><dl>
           <dt>Move</dt><dd><span class="key-move">WASD or arrows</span><span class="pad-move">Left stick</span><span class="finger-move">Drag the movement stick</span></dd>
           <dt class="key-move">Aim</dt><dd class="key-move">Point at the pitch with the mouse. Move and aim independently.</dd>
-          <dt class="pad-move">Aim</dt><dd class="pad-move">The arrow under your priest shows where the next pass or shot goes. Hold LT and the priest runs by himself for up to 2 s (to the ball, into space, or to where the attacker is heading) while the left stick turns the arrow.</dd>
-          <dt>Sprint</dt><dd><span class="key-move">Hold Shift.</span><span class="pad-move">Hold RT.</span><span class="finger-move">Drag to the stick rim.</span> Ease off to refill your stamina bar.</dd>
-          <dt>Pass or tackle</dt><dd><span class="key-move">Space (or right-click to pass, left-click to tackle). Shift + Space slides.</span><span class="pad-move">A to pass or standing tackle. X (or RT + A) to slide tackle.</span><span class="finger-move">Tap Pass or Tackle</span></dd>
-          <dt>Shoot</dt><dd><span class="key-move">Hold F or left click to shoot · tap far from goal to knock it ahead (within 24 m, tap for a quick shot).</span><span class="pad-move">Hold B to shoot · tap far from goal to knock it ahead (within 24 m, tap for a quick shot).</span><span class="finger-move">Hold Shoot to shoot · tap far from goal to knock it ahead (within 24 m, tap for a quick shot).</span></dd>
-          <dt>Switch priest</dt><dd><span class="key-move">Steer and tap Q, or right-click in a direction.</span><span class="pad-move">Tap LB (steer with the left stick).</span><span class="finger-move">Steer and tap Switch.</span> You control the nearest teammate that way, keeper included.</dd>
-          <dt>Keeper</dt><dd>After a catch, you control him. <span class="key-move">Left-click or F to punt toward the aim (hold for distance). Space or right-click to pass.</span><span class="pad-move">B to punt (hold for distance); A to pass. Both go toward the aim.</span><span class="finger-move">Aim with the stick and release Shoot to punt.</span></dd>
+          <dt class="pad-move">Aim</dt><dd class="pad-move">The arrow under your priest shows where the next pass or shot goes.<span class="sim-only"> Hold LT and the priest runs by himself for up to 2 s (to the ball, into space, or to where the attacker is heading) while the left stick turns the arrow.</span></dd>
+          <dt class="arcade-only">A · Pass / switch</dt><dd class="arcade-only"><span class="key-move">Space.</span><span class="pad-move">A.</span><span class="finger-move">Tap A.</span> With the ball: pass toward the stick. Without: switch to the priest nearest the ball, or the one you steer toward. When your keeper holds the ball, A calls for it.</dd>
+          <dt class="arcade-only">B · Shoot / tackle</dt><dd class="arcade-only"><span class="key-move">Hold F.</span><span class="pad-move">Hold B.</span><span class="finger-move">Hold B.</span> With the ball: hold for power, release to shoot. Without: a standing tackle. Tackle from the side: from straight in front or behind it’s a foul.</dd>
+          <dt class="arcade-only">C · Lob / slide</dt><dd class="arcade-only"><span class="key-move">E.</span><span class="pad-move">X.</span><span class="finger-move">Tap C.</span> With the ball: a chip shot within 24 m of goal, a through ball further out. Without: a slide tackle.</dd>
+          <dt class="arcade-only">D · Sprint</dt><dd class="arcade-only"><span class="key-move">Hold Shift.</span><span class="pad-move">Hold RT or RB.</span><span class="finger-move">Hold D.</span> Ease off to refill your stamina bar.</dd>
+          <dt class="sim-only">Sprint</dt><dd class="sim-only"><span class="key-move">Hold Shift.</span><span class="pad-move">Hold RT.</span><span class="finger-move">Drag to the stick rim.</span> Ease off to refill your stamina bar.</dd>
+          <dt class="sim-only">Pass or tackle</dt><dd class="sim-only"><span class="key-move">Space (or right-click to pass, left-click to tackle). Shift + Space slides.</span><span class="pad-move">A to pass or standing tackle. X (or RT + A) to slide tackle.</span><span class="finger-move">Tap Pass or Tackle</span></dd>
+          <dt class="sim-only">Shoot</dt><dd class="sim-only"><span class="key-move">Hold F or left click to shoot · tap far from goal to knock it ahead (within 24 m, tap for a quick shot).</span><span class="pad-move">Hold B to shoot · tap far from goal to knock it ahead (within 24 m, tap for a quick shot).</span><span class="finger-move">Hold Shoot to shoot · tap far from goal to knock it ahead (within 24 m, tap for a quick shot).</span></dd>
+          <dt class="sim-only">Switch priest</dt><dd class="sim-only"><span class="key-move">Steer and tap Q, or right-click in a direction.</span><span class="pad-move">Tap LB (steer with the left stick).</span><span class="finger-move">Steer and tap Switch.</span> You control the nearest teammate that way, keeper included.</dd>
+          <dt>Keeper</dt><dd>After a catch, you control him. <span class="arcade-only"><span class="key-move">Hold F to punt where you steer (longer the longer you hold), Space to pass.</span><span class="pad-move">B to punt (hold for distance); A to pass.</span><span class="finger-move">Hold B to punt, tap A to pass.</span></span><span class="sim-only"><span class="key-move">Left-click or F to punt toward the aim (hold for distance). Space or right-click to pass.</span><span class="pad-move">B to punt (hold for distance); A to pass. Both go toward the aim.</span><span class="finger-move">Aim with the stick and release Shoot to punt.</span></span></dd>
+          <dt>Fouls</dt><dd>A tackle from straight in front of or behind the man on the ball is a foul, won or not: a free kick, or a penalty in the box. Tackle from the side. At a penalty the taker steers ▲ ● ▼ and shoots; a keeper picks his dive with the stick.</dd>
           <dt>Pray (2 per match)</dt><dd>Jesus is so strong he uses both prayers; Mary, St George and St Phanourios use one each. Jesus lasts 10 s, Mary 12 s, St George and St Phanourios 15 s. <span class="key-move">Hold R for 2 s to fill the cross, then press 1 for Jesus (unstoppable next shot), 2 for Mother Mary (glowing goal shield), 3 for St George (white horse, +30% speed) or 4 for St Phanourios (loose balls find your team).</span><span class="pad-move">Push and hold the right stick: left for Jesus, up for St George, right for Mother Mary, down for St Phanourios. The cross fills in 2 s, then the prayer starts.</span><span class="finger-move">Hold Pray for 2 s to fill the cross, then tap Jesus, George, Mary or Phanourios.</span></dd>
         </dl>
         </section>
@@ -83,7 +93,10 @@
     <section class="front-page setting-page" id="narration-page" aria-labelledby="narration-title" hidden>
       <h1 id="narration-title" tabindex="-1">Narration</h1>
       <fieldset id="menu-narration-lang" class="level-options"><legend class="visually-hidden">Narration language</legend>
-        <label><input type="radio" name="menu-narration" value="el"> Ελληνικά</label>
+        <label><input type="radio" name="menu-narration" value="random"> Τυχαίος (Random)</label>
+        <label><input type="radio" name="menu-narration" value="el"> Ελληνικά — Αθλητικός</label>
+        <label><input type="radio" name="menu-narration" value="el-church"> Ελληνικά — Εκκλησιαστικός</label>
+        <label><input type="radio" name="menu-narration" value="el-street"> Ελληνικά — Του δρόμου</label>
         <label><input type="radio" name="menu-narration" value="en"> English</label>
         <label><input type="radio" name="menu-narration" value="off"> Off</label>
       </fieldset>
@@ -136,6 +149,7 @@
     <section class="front-page setting-page" id="room-page" aria-labelledby="room-title" hidden>
       <h1 id="room-title" tabindex="-1">Host a match</h1>
       <div id="invite-host" class="invite-panel" hidden>
+        <p id="invite-host-summary" class="invite-summary"></p>
         <p class="invite-notice">Keep this screen open until your opponent sends back their reply code.</p>
         <div class="invite-step">
           <label for="invite-code-out">1. Send this invite code to your opponent</label>
@@ -168,11 +182,16 @@
       <h1 id="team-title" tabindex="-1">Choose your team</h1>
       <p class="selection-hint">Pick your kit. The CPU wears the other.</p>
       <div class="match-setup">
+        <fieldset id="match-gameplay" aria-describedby="gameplay-hint"><legend>Gameplay</legend>
+          <label><input type="radio" name="gameplay" value="arcade">Arcade</label>
+          <label><input type="radio" name="gameplay" value="sim" checked>Simulation</label>
+        </fieldset>
         <fieldset id="match-size"><legend>Team size</legend>
           <label><input type="radio" name="size" value="3">3v3</label>
           <label><input type="radio" name="size" value="5" checked>5v5</label>
         </fieldset>
         <label class="field-choice" for="match-field">Field<select id="match-field" name="field"></select></label>
+        <p id="gameplay-hint" class="gameplay-hint"><span class="arcade-only">Arcade: four buttons, the ball sticks to your feet and a side tackle wins it.</span><span class="sim-only">Simulation: the full control set, real touches and knock-ons.</span></p>
       </div>
       <fieldset id="kit-options"><legend class="visually-hidden">Your team</legend>
         <label class="team-choice gold"><input type="radio" name="kit" value="gold" checked><span class="team-symbol" aria-hidden="true">✚</span><strong>Gold Cross</strong><small></small></label>
@@ -183,6 +202,7 @@
       <p id="kickoff-error" class="form-feedback" role="status"></p>
     </section>
   </div>
+  <p class="versions-note" id="versions-note"><span>Papifa has two versions, <b>Arcade</b> and <b>Simulation</b>. On a phone the default is Arcade: more fun, less pressure. For the pro experience, play on a computer.</span></p>
 </main>
 <div id="match-shell" tabindex="-1" hidden>
 <div id="network-status" role="status" hidden>
@@ -208,11 +228,12 @@
   <div class="move-panel">
   <label id="guide-owner" hidden>Controls for <select aria-label="Player controls"></select></label>
   <dl>
-    <dt>Through ball</dt><dd><span class="key-move">E (or Shift + right-click)</span><span class="pad-move">Y</span><span class="finger-move">Swipe up on Pass</span></dd>
-    <dt>Chip shot</dt><dd><span class="key-move">C</span><span class="pad-move">LB + B</span><span class="finger-move">Hold Shoot, swipe up and release</span></dd>
-    <dt>One-two</dt><dd><span class="key-move">Q with the ball</span><span class="pad-move">LB + A</span><span class="finger-move">Swipe right on Pass</span></dd>
-    <dt>Knock-on</dt><dd><span class="key-move">Double-tap Shift, or tap F / left click far from goal</span><span class="pad-move">Double-tap RT, or tap B far from goal</span><span class="finger-move">Tap Shoot far from goal to knock it ahead, or double-tap the stick centre</span></dd>
-    <dt>Call a teammate to press</dt><dd><span class="key-move">Hold Q without the ball</span><span class="pad-move">Hold RB</span><span class="finger-move">Hold Switch</span></dd>
+    <dt class="arcade-only">A · B · C · D</dt><dd class="arcade-only">With the ball: pass · shoot (hold) · lob · sprint. Without: switch · tackle · slide · sprint.<span class="key-move"> Keys Space · F · E · Shift.</span><span class="pad-move"> Pad A · B · X · RT.</span></dd>
+    <dt class="sim-only">Through ball</dt><dd class="sim-only"><span class="key-move">E (or Shift + right-click)</span><span class="pad-move">Y</span><span class="finger-move">Swipe up on Pass</span></dd>
+    <dt class="sim-only">Chip shot</dt><dd class="sim-only"><span class="key-move">C</span><span class="pad-move">LB + B</span><span class="finger-move">Hold Shoot, swipe up and release</span></dd>
+    <dt class="sim-only">One-two</dt><dd class="sim-only"><span class="key-move">Q with the ball</span><span class="pad-move">LB + A</span><span class="finger-move">Swipe right on Pass</span></dd>
+    <dt class="sim-only">Knock-on</dt><dd class="sim-only"><span class="key-move">Double-tap Shift, or tap F / left click far from goal</span><span class="pad-move">Double-tap RT, or tap B far from goal</span><span class="finger-move">Tap Shoot far from goal to knock it ahead, or double-tap the stick centre</span></dd>
+    <dt class="sim-only">Call a teammate to press</dt><dd class="sim-only"><span class="key-move">Hold Q without the ball</span><span class="pad-move">Hold RB</span><span class="finger-move">Hold Switch</span></dd>
     <dt>Pray (2 per match, Jesus uses both)</dt><dd><span class="key-move">Hold R (2 s), then 1 (Jesus), 2 (Mary), 3 (George) or 4 (Phanourios)</span><span class="pad-move">Hold right stick ◀ (Jesus), ▲ (George), ▶ (Mary) or ▼ (Phanourios), 2 s</span><span class="finger-move">Hold Pray (2 s), then tap Jesus, George, Mary or Phanourios</span></dd>
   </dl>
   </div>
@@ -231,7 +252,10 @@
   <fieldset id="pause-narration">
     <legend>Narration</legend>
     <div id="pause-narration-lang" class="pause-narration-langs">
-      <label><input type="radio" name="pause-narration" value="el">Ελληνικά</label>
+      <label><input type="radio" name="pause-narration" value="random">Τυχαίος (Random)</label>
+      <label><input type="radio" name="pause-narration" value="el">Ελληνικά — Αθλητικός</label>
+      <label><input type="radio" name="pause-narration" value="el-church">Ελληνικά — Εκκλησιαστικός</label>
+      <label><input type="radio" name="pause-narration" value="el-street">Ελληνικά — Του δρόμου</label>
       <label><input type="radio" name="pause-narration" value="en">English</label>
       <label><input type="radio" name="pause-narration" value="off">Off</label>
     </div>
@@ -269,11 +293,13 @@
       <span id="keeper-hint" data-hint="keeperAim" hidden><b>Punt</b> left click or F toward aim · <b>Pass</b> right click or Space</span>
       <span id="defend-hint" data-hint="defend" hidden><b>Tackle</b> Space / left click (Shift + Space slides) · <b>Switch</b> right click or tap Q · <b>Press</b> hold Q</span>
       <span id="keyboard-keeper-hint" data-hint="keeperKeys" hidden><b>Punt</b> steer and release F · <b>Pass</b> Space</span>
+      <span data-hint="arcadeKeys" hidden><b>A</b> Space pass / switch · <b>B</b> hold F shoot / tackle · <b>C</b> E lob / slide</span>
       <span id="keyboard-hint" data-hint="keys"><b>Pass / tackle</b> Space (Shift slides) · <b>Shoot</b> hold F · <b>Through</b> E · <b>One-two / Switch</b> Q · <b>Chip</b> C</span>
       · <b>Pray</b> hold R, 1 / 2 / 3 / 4 · <b>Sprint</b> Shift · <b>Camera</b> V / wheel · <b>Mute</b> M · <b>Pause</b> P / Esc</span>
-    <span class="pad-move"><b>Move</b> left stick · <b>Autopilot + aim</b> hold LT · <b>Pass / tackle</b> A · <b>Slide</b> X ·
-      <span data-hint="pad"><b>Shoot</b> hold B · <b>Through</b> Y · <b>One-two / Chip</b> LB + A / B</span><span data-hint="padKeeper" hidden><b>Punt</b> aim and release B · <b>Pass</b> A</span>
-      · <b>Switch</b> LB · <b>Press</b> hold RB · <b>Pray</b> hold right stick ◀ / ▲ / ▶ / ▼ · <b>Sprint</b> RT · <b>Pause</b> Start</span>
+    <span class="pad-move"><b>Move</b> left stick<span class="sim-only"> · <b>Autopilot + aim</b> hold LT</span> ·
+      <span data-hint="padArcade" hidden><b>A</b> pass / switch · <b>B</b> hold shoot / tackle · <b>X</b> lob / slide · <b>Sprint</b> RT / RB</span>
+      <span data-hint="pad"><b>Pass / tackle</b> A · <b>Slide</b> X · <b>Shoot</b> hold B · <b>Through</b> Y · <b>One-two / Chip</b> LB + A / B</span><span data-hint="padKeeper" hidden><b>Punt</b> aim and release B · <b>Pass</b> A</span>
+      · <b>Switch</b> LB<span class="sim-only"> · <b>Press</b> hold RB</span> · <b>Pray</b> hold right stick ◀ / ▲ / ▶ / ▼<span class="sim-only"> · <b>Sprint</b> RT</span> · <b>Pause</b> Start</span>
   </div>
 </div>
 <div id="touch-controls" role="group" aria-label="Touch controls" hidden>
@@ -304,6 +330,10 @@
       <button type="button" data-control="switch">Switch</button>
       <button type="button" data-control="pass">Pass</button>
       <button type="button" data-control="shoot" aria-label="Shoot. Hold to shoot, tap far from goal to knock it ahead.">Shoot<small>Hold</small></button>
+      <button type="button" data-control="arcade-a" data-arcade="a" aria-label="A: Pass"><span>Pass</span><small>A</small></button>
+      <button type="button" data-control="arcade-b" data-arcade="b" aria-label="B: Shoot, hold for power"><span>Shoot</span><small>B</small></button>
+      <button type="button" data-control="arcade-c" data-arcade="c" aria-label="C: Lob"><span>Lob</span><small>C</small></button>
+      <button type="button" data-control="arcade-d" data-arcade="d" aria-label="D: Sprint, hold"><span>Sprint</span><small>D</small></button>
     </div>
   </div>
 </div>

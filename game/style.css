@@ -530,6 +530,38 @@ canvas { display: block; }
 .touch-actions small { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; }
 #touch-controls .held { border-color: #ffd66b; }
 .touch-actions button.held { transform: scale(.95); }
+/* Arcade: four context buttons A-D and Pray, fanned around the right thumb (B, the busiest, in the corner). */
+.touch-actions [data-arcade] { display: none; }
+#touch-controls[data-gameplay="arcade"] .stick-hint { visibility: hidden; }
+#touch-controls[data-gameplay="arcade"] .touch-actions { grid-template-areas: "pray . c" "d a b"; gap: 8px 10px; }
+#touch-controls[data-gameplay="arcade"] .touch-actions :is([data-control="switch"], [data-control="pass"], [data-control="shoot"]) { display: none; }
+#touch-controls[data-gameplay="arcade"] .touch-actions [data-arcade] {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  aspect-ratio: 1; font-size: 14px;
+}
+#touch-controls[data-gameplay="arcade"] .touch-actions [data-arcade] small {
+  margin: 0; font-size: 11px; font-weight: 800; letter-spacing: .04em; opacity: .75;
+}
+#touch-controls[data-gameplay="arcade"] [data-arcade="a"] { grid-area: a; width: 64px; }
+#touch-controls[data-gameplay="arcade"] [data-arcade="b"] {
+  grid-area: b; width: clamp(72px, 20vmin, 82px); font-size: 16px;
+  border-color: #ffe198; background: rgba(255,207,100,.94); color: #302512;
+}
+#touch-controls[data-gameplay="arcade"] [data-arcade="c"] { grid-area: c; width: 62px; font-size: 13px; }
+#touch-controls[data-gameplay="arcade"] [data-arcade="d"] { grid-area: d; width: 58px; border-color: rgba(150,220,255,.7); }
+#touch-controls[data-gameplay="arcade"] [data-arcade="b"][data-label="tackle"],
+#touch-controls[data-gameplay="arcade"] [data-arcade="c"][data-label="slide"] { border-color: #ff9c7e; }
+#touch-controls[data-gameplay="arcade"] [data-arcade="b"][data-label="tackle"] { background: rgba(98,22,20,.9); color: #fff3e2; }
+#touch-controls[data-gameplay="arcade"] .touch-actions [data-control="pray"] { height: 48px; justify-self: start; }
+@media (max-width: 359px) {
+  /* Small phones (320 px): the stick and all four buttons still fit side by side. */
+  #touch-controls[data-gameplay="arcade"] .touch-actions { gap: 6px; }
+  #touch-controls[data-gameplay="arcade"] [data-arcade="a"] { width: 56px; }
+  #touch-controls[data-gameplay="arcade"] [data-arcade="b"] { width: 64px; font-size: 15px; }
+  #touch-controls[data-gameplay="arcade"] [data-arcade="c"] { width: 56px; font-size: 12px; }
+  #touch-controls[data-gameplay="arcade"] [data-arcade="d"] { width: 52px; font-size: 13px; }
+  #touch-controls[data-gameplay="arcade"] .touch-actions [data-control="pray"] { width: 56px; }
+}
 .touch-enabled #hud { top: max(10px, env(safe-area-inset-top)); }
 .touch-enabled #help { display: none; }
 .touch-enabled #match-shell #power,
@@ -667,7 +699,7 @@ canvas { display: block; }
   #cameo-slot-1 { right: max(12px, env(safe-area-inset-right)); }
 }
 #pause-menu {
-  box-sizing: border-box; width: min(296px, calc(100vw - 32px)); max-height: calc(100dvh - 20px); overflow-y: auto; padding: 18px 20px;
+  box-sizing: border-box; width: min(336px, calc(100vw - 32px)); max-height: calc(100dvh - 20px); overflow-y: auto; padding: 18px 20px;
   border: 1px solid #526252; border-radius: 14px; background: #14271e; color: #f4efe2;
   box-shadow: 0 8px 32px #0007; text-align: center;
 }
@@ -685,10 +717,10 @@ canvas { display: block; }
 #difficulty label:has(:focus-visible) { outline: 2px solid #fff; outline-offset: 1px; }
 #pause-narration { padding: 0; margin: 14px 0 0; border: 0; }
 #pause-narration legend { margin: 0 auto 8px; font-size: 14px; }
-.pause-narration-langs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.pause-narration-langs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
 .pause-narration-langs label {
-  position: relative; box-sizing: border-box; min-height: 40px; padding: 8px 4px; border: 1px solid #6b776c;
-  border-radius: 7px; font-size: 13px; cursor: pointer; display: grid; place-items: center; white-space: nowrap;
+  position: relative; box-sizing: border-box; min-height: 40px; padding: 6px 6px; border: 1px solid #6b776c;
+  border-radius: 7px; font-size: 12px; line-height: 1.2; cursor: pointer; display: grid; place-items: center; text-align: center;
 }
 .pause-narration-langs input { position: absolute; opacity: 0; }
 .pause-narration-langs label:has(:checked) { border-color: #ffe198; color: #ffe198; background: #30452f; font-weight: 700; }
@@ -786,3 +818,25 @@ body:has(#results-card:not([hidden])) :is(#hud, #prayer-hud, #prayer-apparition-
   .tut-caption { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { [data-pad].target { animation: none; } .pad-stick-knob { transition: none; } }
+
+/* Gameplay-specific help: Arcade rows show only in Arcade, Simulation rows only in Simulation. */
+body:not([data-gameplay="arcade"]) .arcade-only, body[data-gameplay="arcade"] .sim-only { display: none; }
+
+/* Fouls and set pieces: a tag under the clock, and at a penalty an aim / dive marker per local human. */
+.setpiece-tag:not([hidden]) {
+  margin-top: 4px; padding: 2px 10px; border-radius: 10px; background: rgba(120,22,18,.85);
+  color: #fff3e2; font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+}
+.penalty-aim:not([hidden]) {
+  position: fixed; z-index: 3; top: 34%; display: grid; justify-items: center; gap: 4px; width: 96px;
+  padding: 8px 6px; border-radius: 12px; background: rgba(16,31,24,.86); color: #f4efe2;
+  border: 2px solid var(--team-0, #ffc83d); text-align: center; pointer-events: none;
+}
+#penalty-aim-0 { left: max(12px, env(safe-area-inset-left)); }
+#penalty-aim-1 { right: max(12px, env(safe-area-inset-right)); border-color: var(--team-1, #3d9bff); }
+.penalty-aim b { font-size: 15px; color: #ffe198; text-transform: uppercase; letter-spacing: .05em; }
+.penalty-goal { display: grid; gap: 3px; width: 44px; padding: 3px; border: 3px solid #f4efe2; border-radius: 4px; }
+.penalty-goal i { display: grid; place-items: center; height: 22px; border-radius: 3px; font-style: normal; font-size: 12px; color: #f4efe299; background: rgba(244,239,226,.08); }
+.penalty-goal i.on { background: #ffd66b; color: #302512; }
+.penalty-aim[data-role="dive"] .penalty-goal i.on { background: #96daff; }
+.penalty-aim small { font-size: 11px; line-height: 1.2; opacity: .9; }

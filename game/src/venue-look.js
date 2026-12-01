@@ -16,6 +16,7 @@ export const LOOKS = {
     sun: [0xffdcae, 2.65],
     sunPos: [27, 30, 26],
     turf: [1.023, 1.076, 1.182],
+    clouds: 0.3,
   },
   meteora: {
     exposure: 1.0,
@@ -23,6 +24,7 @@ export const LOOKS = {
     sun: [0xffd6a4, 2.75],
     sunPos: [28, 29, 25],
     turf: [1.039, 1.145, 1.302],
+    clouds: 0.34,
   },
   winter: {
     exposure: 0.96,
@@ -30,6 +32,7 @@ export const LOOKS = {
     sun: [0xffe7cf, 2.35],
     sunPos: [26, 27, 27],
     turf: [1.141, 1.093, 1.023],
+    clouds: 0.2,
   },
 };
 
@@ -183,6 +186,73 @@ export function detailMaterial(kind, params = {}) {
         }`);
   };
   material.customProgramCacheKey = () => 'papifa-surface-' + (perVertex ? 'attr' : kind);
+  return withCloudShadows(material);
+}
+
+// ---------- drifting cloud shadows ----------
+// Soft shadows of the sky's clouds slide across the pitch and the venue. Lit materials lose part of
+// the direct sun under a cloud; unlit grounds (paving, snow, valley) dim by the same amount so the
+// shadow carries across their edge. Two fetches per pixel from a small smooth noise tile.
+export const CLOUDS = { uCloudTime: { value: 0 }, uCloudAmount: { value: 0.32 } };
+
+let cloudCache = null;
+function cloudTexture() {
+  if (cloudCache) return cloudCache;
+  const size = 128, n = tileNoise(size, randomSource(9917), [2, 4, 8, 16], [0.42, 0.33, 0.17, 0.08]);
+  const ctx = canvas2d(size), img = ctx.createImageData(size, size);
+  for (let i = 0; i < n.length; i++) {
+    const v = Math.round(n[i] * 255);
+    img.data.set([v, v, v, 255], i * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+  cloudCache = dataTexture(ctx);
+  return cloudCache;
+}
+
+export function advanceClouds(dt) {
+  CLOUDS.uCloudTime.value += Math.min(Math.max(dt || 0, 0), 0.1);
+}
+
+export function withCloudShadows(material) {
+  const previous = material.onBeforeCompile;
+  const key = material.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey ? material.customProgramCacheKey : null;
+  const lit = !material.isMeshBasicMaterial;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous?.call(material, shader, renderer);
+    shader.uniforms.uCloudTime = CLOUDS.uCloudTime;
+    shader.uniforms.uCloudAmount = CLOUDS.uCloudAmount;
+    shader.uniforms.cloudDetail = { value: cloudTexture() };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCloudPos;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        {
+          vec4 cw = vec4( transformed, 1.0 );
+          #ifdef USE_INSTANCING
+            cw = instanceMatrix * cw;
+          #endif
+          vCloudPos = ( modelMatrix * cw ).xz;
+        }`);
+    const shade = `
+        float cloudShade;
+        {
+          // Two drifting samples of a smooth noise tile at different scales.
+          vec2 w = vec2( 1.1, 0.45 ) * uCloudTime;
+          float n = texture2D( cloudDetail, ( vCloudPos + w ) * 0.009 ).r * 0.7
+                  + texture2D( cloudDetail, ( vCloudPos * 0.8 + w * 1.4 ) * 0.017 + 0.37 ).r * 0.3;
+          // n has a mean of 0.5 and a spread of about 0.086: about a third of the ground lies under cloud.
+          cloudShade = 1.0 - uCloudAmount * smoothstep( -0.1, 0.9, ( n - 0.5 ) * 11.6 );
+        }`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCloudPos;\nuniform float uCloudTime;\nuniform float uCloudAmount;\nuniform sampler2D cloudDetail;')
+      .replace(lit ? '#include <lights_fragment_end>' : '#include <opaque_fragment>', lit
+        ? `#include <lights_fragment_end>
+        ${shade}
+        reflectedLight.directDiffuse *= cloudShade;`
+        : `${shade}
+        outgoingLight *= mix( 1.0, cloudShade, 0.75 );
+        #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => (key ? key.call(material) : material.type) + '-clouds';
   return material;
 }
 

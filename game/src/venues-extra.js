@@ -9,7 +9,31 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { addPitch } from './courtyard.js';
 import { GeometryBatch } from './courtyard-buildings.js';
 import { bannerTexture, randomSource, turfSize } from './courtyard-textures.js';
-import { addSkyAndRidges, DETAIL, detailMaterial, LOOKS, SKIES, tagDetail } from './venue-look.js';
+import { addSkyAndRidges, advanceClouds, DETAIL, detailMaterial, LOOKS, SKIES, tagDetail, withCloudShadows } from './venue-look.js';
+import { createCrowd, crowdRow, CROWD_PALETTES } from './crowd.js';
+import { addPitchside } from './pitchside.js';
+import { keepAbove, ladderAndWinch, pillarGeometry } from './meteora-rocks.js';
+
+// Spectator density per tier: desktop, phone, ?quality=low.
+const crowdTier = (low, handheld) => (low ? { keep: 0.5, spacing: 1.4 } : handheld ? { keep: 0.75, spacing: 1.1 } : { keep: 0.9, spacing: 0.9 });
+const westEast = (x) => (x < 0 ? 0 : 1);
+
+// Standing groups by the four corners, between the goal line and the end wall, facing up the pitch.
+function cornerGroups(r, pitch, x, { spacing, keep }, rows = 1) {
+  const W = pitch.width / 2, groups = { west: [], east: [] };
+  for (const end of [-1, 1]) {
+    const out = groups[end < 0 ? 'west' : 'east'];
+    for (const s of [-1, 1]) {
+      for (let row = 0; row < rows; row++) {
+        out.push(...crowdRow(r, {
+          x0: end * (x + row * 0.7), z0: s * 6, x1: end * (x + row * 0.7), z1: s * (W - 2.5 - row),
+          yaw: -end * Math.PI / 2, spacing: spacing * 0.9, gap: 1 - keep, team: end < 0 ? 0 : 1,
+        }));
+      }
+    }
+  }
+  return groups;
+}
 
 const venueLoader = new GLTFLoader();
 const venueCache = new Map();
@@ -267,27 +291,6 @@ class StaticKitMerger {
   }
 }
 
-// Desktop only: a second, staggered row of onlookers behind the first, kept clear of tree trunks.
-// They merge into the existing static batches, so the crowd costs triangles but no draw calls.
-function backRowMonks(rnd, HL, z, treeXs) {
-  const spots = [], count = 18;
-  for (let i = 0; i < count; i++) {
-    const x = (-0.9 + (1.8 * (i + 0.5)) / count) * HL + (rnd() - 0.5) * 1.2;
-    if (Math.abs(x) < HL * 0.06 || treeXs.some((t) => Math.abs(t - x) < 1.3)) continue;
-    spots.push({
-      x,
-      y: 0.0,
-      z: z - rnd() * 0.3,
-      yaw: (rnd() - 0.5) * 0.5,
-      sx: 0.92 + rnd() * 0.14,
-      sy: 0.9 + rnd() * 0.2,
-      sz: 0.92 + rnd() * 0.14,
-      light: 0.8 + rnd() * 0.25,
-    });
-  }
-  return spots;
-}
-
 function addBakedContactShadows(group, stamps, colorRgba = 'rgba(40,42,38,.40)') {
   if (!stamps.length) return;
   const ctx = makeCanvas(64, 64);
@@ -397,10 +400,23 @@ export function addMeteora(scene, renderer, teams, pitch, low = false, handheld 
   const platMat = new THREE.MeshBasicMaterial(
     low ? { color: 0xc5b498 } : { color: 0xf7eee0, map: meteoraPlateauTexture(Math.min(aniso, 2)) },
   );
+  if (!low) withCloudShadows(platMat);
   const plateau = groundBorder(platMat, turf.length / 2, turf.width / 2, xEdge + 0.5, zEdge + 0.5, -0.025, true, 4.5);
   plateau.name = 'Cliff-top limestone terrace';
   group.add(plateau);
   addTeamBanners(group, pitch, xEdge, zEdge);
+
+  // Monks and pilgrims sit on the low parapet with their legs over the pitch side; more stand behind it.
+  const tier = crowdTier(low, handheld), rc = randomSource(5150);
+  const front = crowdRow(rc, { x0: -HL + 1, z0: -zEdge + 0.5, x1: HL - 1, z1: -zEdge + 0.5, y: 0.94 - 0.45, spacing: tier.spacing * 1.1, gap: 0.25 + (1 - tier.keep) * 0.6, seated: true, depthJitter: 0, skip: (x) => Math.abs(x) < 1.5 });
+  const behind = crowdRow(rc, { x0: -HL - 2, z0: -zEdge - 0.75, x1: HL + 2, z1: -zEdge - 0.75, spacing: tier.spacing, gap: 1 - tier.keep });
+  if (!low) behind.push(...crowdRow(rc, { x0: -HL, z0: -zEdge - 1.45, x1: HL, z1: -zEdge - 1.45, spacing: tier.spacing * 1.2, gap: 1 - tier.keep * 0.85 }));
+  const ends = cornerGroups(rc, pitch, HL + 2.9, tier, low || handheld ? 1 : 2);
+  const crowd = createCrowd({ front, behind, ...ends }, {
+    palette: CROWD_PALETTES.greek, teams, low, seed: 31,
+    name: 'Crowd',
+  });
+  group.add(crowd.group);
 
   const ready = loadVenueGLB('assets/models/venue_meteora.glb').then((gltf) => {
     if (!gltf) return;
@@ -492,7 +508,14 @@ export function addMeteora(scene, renderer, teams, pitch, low = false, handheld 
     }
 
     // East-goal hero monastery on sheer narrow pinnacle (culls cleanly when camera is away from east end!)
+    // The hero monastery keeps its buildings; its box rock becomes an organic sandstone pillar with a
+    // rope ladder and a winch house over the drop on the pitch side.
     const monPrims = extractKitPiece(gltf.scene, 'MonasteryPinnacle');
+    for (const prim of monPrims) if (prim.kind === 'matte') keepAbove(prim.geo, 7.0);
+    monPrims.push({ geo: pillarGeometry({ seed: 5, radius: 11.2, height: 7.6, bottom: -38, kind: 'seat', low: low || handheld, squash: 0.95 }), kind: 'matte' });
+    const ascent = new GeometryBatch();
+    ladderAndWinch(ascent, { x: -10.2, z: 1.5, top: 7.6, length: 24, yaw: -Math.PI / 2 });
+    monPrims.push({ geo: ascent.finish(), kind: 'matte' });
     eastMerger.add(monPrims, [
       { x: HL + 19.6, y: 0.0, z: -3.2, yaw: 0.12, sx: 0.96, sy: 0.94, sz: 0.96, light: 1.0 },
     ], pinnacleKind);
@@ -513,16 +536,22 @@ export function addMeteora(scene, renderer, teams, pitch, low = false, handheld 
     addSplit(northWest, northEast, sketePrims, sketeSpots, sketeKind);
 
     // Foreground chasm rocks (warm near tint) + mid/far hazy Meteora spires (far layer dropped in low mode!)
-    const needlePrims = extractKitPiece(gltf.scene, 'RockNeedle');
-    const mesaPrims = extractKitPiece(gltf.scene, 'RockMesa');
+    // Organic sandstone in place of the kit's box rocks, at the same footprint (two needle shapes alternate).
+    const needleA = [{ geo: pillarGeometry({ seed: 11, radius: 6.6, height: 19.6, bottom: -38, kind: 'needle', low: low || handheld }), kind: 'matte' }];
+    const needleB = [{ geo: pillarGeometry({ seed: 29, radius: 6.0, height: 19.6, bottom: -38, kind: 'needle', low: low || handheld, squash: 0.75 }), kind: 'matte' }];
+    const mesaPrims = [{ geo: pillarGeometry({ seed: 23, radius: 10.4, height: 8.7, bottom: -38, kind: 'mesa', low: low || handheld, squash: 0.82 }), kind: 'matte' }];
     const nearWarm = [1.06, 0.98, 0.89];
     const midSoft  = [0.90, 0.89, 0.90];
     const farHaze  = [0.74, 0.81, 0.90];
 
-    addSplit(northWest, northEast, needlePrims, [
+    const needles = (west, east, list) => {
+      addSplit(west, east, needleA, list.filter((_, i) => i % 2 === 0), DETAIL.rock);
+      addSplit(west, east, needleB, list.filter((_, i) => i % 2 === 1), DETAIL.rock);
+    };
+    needles(northWest, northEast, [
       { x: -HL * 0.22, y: -11.5, z: -zEdge - 6.8, yaw: 0.6, sx: 0.78, sy: 0.92, sz: 0.78, tint: nearWarm },
       { x:  HL * 0.62, y: -10.5, z: -zEdge - 7.4, yaw: 2.3, sx: 0.82, sy: 0.94, sz: 0.80, tint: nearWarm },
-    ], DETAIL.rock);
+    ]);
     addSplit(northWest, northEast, mesaPrims, low ? [
       { x: -HL * 0.82, y: -4.8,  z: -zEdge - 8.4, yaw: 0.5, sx: 0.82, sy: 0.92, sz: 0.78, tint: nearWarm },
       { x:  HL * 0.88, y: -4.2,  z: -zEdge - 9.0, yaw: 4.1, sx: 0.84, sy: 0.94, sz: 0.80, tint: nearWarm },
@@ -533,20 +562,20 @@ export function addMeteora(scene, renderer, teams, pitch, low = false, handheld 
     ], DETAIL.rock);
 
     // East replay flanking needles (culled in midfield broadcast!)
-    eastMerger.add(needlePrims, [
+    needles(eastMerger, eastMerger, [
       { x: HL + 27, y: -2.0, z: -HW - 18, yaw: 0.9, sx: 1.05, sy: 1.12, sz: 1.02, tint: midSoft },
       { x: HL + 33, y: -4.0, z:  13,      yaw: 3.4, sx: 1.00, sy: 0.92, sz: 1.00, tint: midSoft },
-    ], DETAIL.rock);
+    ]);
 
     if (!low) {
-      addSplit(farWest, farEast, needlePrims, [
+      needles(farWest, farEast, [
         { x: -HL - 19,   y:  0.0, z: -HW - 14, yaw: 0.4, sx: 1.05, sy: 1.10, sz: 1.02, tint: midSoft },
         { x: -HL * 0.44, y:  2.0, z: -HW - 28, yaw: 1.7, sx: 1.12, sy: 1.28, sz: 1.08, tint: midSoft },
         { x:  HL * 0.34, y:  5.0, z: -HW - 42, yaw: 2.8, sx: 1.32, sy: 1.42, sz: 1.25, tint: farHaze },
         { x: -HL * 0.08, y:  6.0, z: -HW - 52, yaw: 4.1, sx: 1.45, sy: 1.55, sz: 1.35, tint: farHaze },
         { x: -HL - 38,   y:  2.0, z: -HW - 36, yaw: 1.2, sx: 1.30, sy: 1.35, sz: 1.22, tint: farHaze },
         { x:  HL + 44,   y:  3.0, z: -11,      yaw: 1.9, sx: 1.32, sy: 1.30, sz: 1.24, tint: farHaze },
-      ], DETAIL.rock);
+      ]);
       addSplit(farWest, farEast, mesaPrims, [
         { x:  HL * 0.68, y:  1.0, z: -HW - 26, yaw: 0.3, sx: 1.10, sy: 1.25, sz: 1.05, tint: midSoft },
         { x: -HL - 29,   y: -2.0, z:  11,      yaw: 4.6, sx: 1.08, sy: 1.05, sz: 1.02, tint: midSoft },
@@ -581,26 +610,6 @@ export function addMeteora(scene, renderer, teams, pitch, low = false, handheld 
     addSplit(northWest, northEast, oliPrims, low ? oliSpots.slice(0, 2) : oliSpots);
     if (!low) farWest.add(oliPrims, oliWest);
 
-    const monkPrims = extractKitPiece(gltf.scene, 'MonkSpectator');
-    const monkSpots = [];
-    const nMonks = low ? 6 : 14;
-    for (let i = 0; i < nMonks; i++) {
-      const side = i < nMonks / 2 ? -1 : 1;
-      const localT = (i % (nMonks / 2) + 0.5) / (nMonks / 2);
-      const mx = side * (HL * 0.24 + localT * HL * 0.62) + (rnd() - 0.5) * 0.5;
-      monkSpots.push({
-        x: mx,
-        y: 0.0,
-        z: -zEdge - 0.75,
-        yaw: (rnd() - 0.5) * 0.35,
-        sx: 0.95 + rnd() * 0.12,
-        sy: 0.94 + rnd() * 0.14,
-        sz: 0.95 + rnd() * 0.12,
-        light: 0.88 + rnd() * 0.18,
-      });
-    }
-    if (!low && !handheld) monkSpots.push(...backRowMonks(rnd, HL, -zEdge - 1.45, [...cypSpots, ...oliSpots].map((t) => t.x)));
-    addSplit(northWest, northEast, monkPrims, monkSpots);
 
     northWest.emit(group, mats, 'Meteora north-west cliffside');
     northEast.emit(group, mats, 'Meteora north-east cliffside');
@@ -619,7 +628,8 @@ export function addMeteora(scene, renderer, teams, pitch, low = false, handheld 
     group,
     ready,
     landmark: new THREE.Vector3(HL + 19.6, 11.5, -3.2),
-    update() {},
+    update(dt, m) { advanceClouds(dt); crowd.update(dt, m); },
+    react: crowd.react,
   };
 }
 
@@ -660,7 +670,7 @@ function winterSnowfieldTexture(low) {
 
 // Single-draw GPU falling snow particles (default mode only; NO discard for fast TBDR/SwiftShader fillrate!).
 function buildFallingSnow(pitch, handheld) {
-  const count = handheld ? 110 : 180;
+  const count = handheld ? 150 : 420;
   const rnd = randomSource(4242);
   const spanX = pitch.length + 22;
   const spanZ = pitch.width + 20;
@@ -740,7 +750,7 @@ export function addWinterMonastery(scene, renderer, teams, pitch, low = false, h
 
   const turf = turfSize(pitch);
   const snowApron = groundBorder(
-    new THREE.MeshBasicMaterial(low ? { color: 0xd6e3ef } : { map: winterSnowfieldTexture(low) }),
+    low ? new THREE.MeshBasicMaterial({ color: 0xd6e3ef }) : withCloudShadows(new THREE.MeshBasicMaterial({ map: winterSnowfieldTexture(low) })),
     turf.length / 2, turf.width / 2, HL + 82, HW + 70, -0.025, false,
   );
   snowApron.name = 'Snowy monastery grounds';
@@ -748,6 +758,19 @@ export function addWinterMonastery(scene, renderer, teams, pitch, low = false, h
 
   const xEdge = HL + 4.4, zEdge = HW + 2.8;
   addTeamBanners(group, pitch, xEdge, zEdge);
+
+  // A seated front row on snow-capped benches, an icon kiosk with candles at halfway, and a standing
+  // row against the wall behind them, in winter coats, fur hats and headscarves.
+  const tier = crowdTier(low, handheld), rc = randomSource(6160);
+  const side = addPitchside(group, { pitch, z: -HW - 1.5, iconZ: -HW - 1.55, snow: true, low, wood: 0x5e4630 });
+  const front = side.seats.filter(() => rc() < tier.keep * 0.85).map((seat) => ({ ...seat, team: rc() < 0.15 ? 2 : westEast(seat.x) }));
+  const behind = crowdRow(rc, { x0: -HL + 1, z0: -zEdge + 0.68, x1: HL - 1, z1: -zEdge + 0.68, spacing: tier.spacing, gap: 1 - tier.keep * 0.8, depthJitter: 0.05, skip: (x) => Math.abs(x) < 2.6 });
+  const ends = cornerGroups(rc, pitch, HL + 2.9, tier, low || handheld ? 1 : 2);
+  const crowd = createCrowd({ front, behind, ...ends }, {
+    palette: CROWD_PALETTES.russian, teams, low, seed: 61,
+    name: 'Crowd',
+  });
+  group.add(crowd.group);
 
   // Drop falling snow completely in low mode so ?quality=low is strictly faster than default!
   const snow = low ? null : buildFallingSnow(pitch, handheld);
@@ -837,7 +860,7 @@ export function addWinterMonastery(scene, renderer, teams, pitch, low = false, h
       while (curX < HL + 1.2) {
         const step = (low ? 4.8 : 3.2) + rnd() * 4.4;
         const cx = curX + step * 0.45;
-        if (rnd() > 0.14) {
+        if (rnd() > 0.14 && !(sideZ < 0 && Math.abs(cx) < HL - 3)) {
           const isA = (idx % 2 === 0) !== (rnd() < 0.35);
           const scX = 0.65 + rnd() * 0.95;
           const scY = (sideZ > 0 ? 0.55 : 0.72) + rnd() * 0.65;
@@ -928,26 +951,6 @@ export function addWinterMonastery(scene, renderer, teams, pitch, low = false, h
     eastMerger.add(spA, eastSpA);
     eastMerger.add(spB, eastSpB);
 
-    const monkPrims = extractKitPiece(gltf.scene, 'WinterMonk');
-    const monkSpots = [];
-    const nMonks = low ? 6 : 14;
-    for (let i = 0; i < nMonks; i++) {
-      const side = i < nMonks / 2 ? -1 : 1;
-      const localT = (i % (nMonks / 2) + 0.5) / (nMonks / 2);
-      const mx = side * (HL * 0.28 + localT * HL * 0.58) + (rnd() - 0.5) * 0.5;
-      monkSpots.push({
-        x: mx,
-        y: 0.0,
-        z: -zEdge - 0.95,
-        yaw: (rnd() - 0.5) * 0.35,
-        sx: 0.95 + rnd() * 0.12,
-        sy: 0.94 + rnd() * 0.14,
-        sz: 0.95 + rnd() * 0.12,
-        light: 0.88 + rnd() * 0.18,
-      });
-    }
-    if (!low && !handheld) monkSpots.push(...backRowMonks(rnd, HL, -zEdge - 1.6, fgXs));
-    addSplit(arenaWest, arenaEast, monkPrims, monkSpots);
 
     arenaWest.emit(group, mats, 'Winter monastery surround west');
     arenaEast.emit(group, mats, 'Winter monastery surround east');
@@ -960,8 +963,12 @@ export function addWinterMonastery(scene, renderer, teams, pitch, low = false, h
     group,
     ready,
     landmark: new THREE.Vector3(HL + 18.0, 10.5, -4.5),
-    update(dt) {
+    update(dt, m) {
+      advanceClouds(dt);
       if (snow) snow.uniforms.uTime.value += dt;
+      side.update(dt);
+      crowd.update(dt, m);
     },
+    react: crowd.react,
   };
 }

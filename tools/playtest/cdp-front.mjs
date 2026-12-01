@@ -119,7 +119,17 @@ export async function checkFrontEnd({ url, send, evaluate, shot }) {
     await pageIs('title');
     await waitFor(evaluate, "document.querySelector('#menu-sound')?.getAttribute('aria-pressed') === 'false'");
     await tap('button[data-page="controls"]'); await pageIs('controls');
-    assert.equal(await evaluate("document.querySelectorAll('#front-moves dt').length"),6);
+    // A phone starts in Arcade (four buttons), a desktop in Simulation; the controls page lists that set.
+    const movesShown = () => evaluate("[...document.querySelectorAll('#front-moves dt')].filter(el => el.getClientRects().length).length");
+    assert.equal(await evaluate("document.querySelector('#controls-gameplay :checked').value"), mobile ? 'arcade' : 'sim');
+    assert.equal(await movesShown(), mobile ? 2 : 6);
+    if (mobile) {
+      await tap('#controls-gameplay label:has([value=sim])');
+      assert.equal(await movesShown(), 6);
+      await tap('#controls-gameplay label:has([value=arcade])');
+      assert.equal(await movesShown(), 2);
+      assert.equal(await evaluate("localStorage.getItem('papifa.gameplay.v1')"), 'arcade');
+    }
     assert.ok(await evaluate(`getComputedStyle(document.querySelector('#front-moves .${mobile?'finger':'key'}-move')).display !== 'none'`));
     await shot(device+'-controls'); await tap('#menu-back');
     await tap('button[data-page="difficulty"]'); await pageIs('difficulty');
@@ -138,6 +148,12 @@ export async function checkFrontEnd({ url, send, evaluate, shot }) {
     await tap('#claim-continue'); await pageIs('teams');
     assert.equal(await evaluate("document.querySelector('#match-size :checked').value"),mobile?'3':'5');
     assert.equal(await evaluate("document.querySelector('#match-field').value"),'winter');
+    assert.equal(await evaluate("document.querySelector('#match-gameplay :checked').value"), mobile ? 'arcade' : 'sim');
+    if (mobile) {
+      // This run checks the Simulation touch layout (the rim sprints); --arcade covers the four buttons.
+      await tap('#match-gameplay label:has([value=sim])');
+      assert.equal(await evaluate("localStorage.getItem('papifa.gameplay.v1') + new URL(location.href).searchParams.get('gameplay')"), 'simsim');
+    }
     await tap('#match-size label:has([value="'+size+'"])');
     await evaluate(`(() => {
       const select=document.querySelector('#match-field');

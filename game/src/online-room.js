@@ -17,7 +17,11 @@ const blockDirect = () => netModes().has('block-direct');
 
 const validSetup = (s) =>
   s && [3, 5].includes(s.size) && Object.hasOwn(FIELDS, s.field) &&
-  TEAMS.some((team) => team.id === s.kit) && Object.hasOwn(AI_LEVELS, s.level);
+  TEAMS.some((team) => team.id === s.kit) && Object.hasOwn(AI_LEVELS, s.level) && ['arcade', 'sim'].includes(s.gameplay);
+
+// One line for both sides of the room: "5v5 · Arcade · Monastery courtyard".
+export const setupSummary = (s) =>
+  `${s.size}v${s.size} · ${s.gameplay === 'arcade' ? 'Arcade' : 'Simulation'} · ${FIELDS[s.field]?.name ?? s.field}`;
 
 // Pure fallback timing / eligibility logic exported for unit testing.
 export function decideDirectTimeout({ hasRelayFallback, elapsedMs, directAlive, fallbackStarted, iceFailed = false }) {
@@ -66,6 +70,7 @@ export function createRoomLobby(getSetup, startMatch) {
   const createReplyBtn = el('create-reply');
   const guestReplyBox = el('guest-reply-box');
   const matchSummary = el('invite-match-summary');
+  const hostSummary = el('invite-host-summary');
   const replyOut = el('reply-code-out');
   const copyReplyBtn = el('copy-reply');
 
@@ -393,6 +398,7 @@ export function createRoomLobby(getSetup, startMatch) {
       return;
     }
     inviteOut.value = '';
+    if (hostSummary) hostSummary.textContent = '';
     copyInviteBtn.disabled = true;
     connectReplyBtn.disabled = true;
     replyIn.value = '';
@@ -408,6 +414,7 @@ export function createRoomLobby(getSetup, startMatch) {
       const packed = packInvite({ sdp: offerSdp, setup: settings });
       sessionId = packed.sessionId;
       token = packed.token;
+      if (hostSummary) hostSummary.textContent = `${setupSummary(settings)} · You play ${TEAMS.find((t) => t.id === settings.kit)?.name ?? settings.kit}`;
       inviteOut.value = packed.code;
       copyInviteBtn.disabled = false;
       connectReplyBtn.disabled = false;
@@ -515,10 +522,9 @@ export function createRoomLobby(getSetup, startMatch) {
       const answerSdp = await link.acceptOfferSdp(unpacked.sdp);
       if (myAttempt !== attemptId) return;
       const replyCode = packReply({ sdp: answerSdp, sessionId, token });
-      const fieldName = FIELDS[settings.field]?.name ?? settings.field;
       const hostTeam = TEAMS.find((t) => t.id === settings.kit)?.name ?? settings.kit;
       const guestTeam = TEAMS.find((t) => t.id !== settings.kit)?.name ?? 'Away';
-      matchSummary.textContent = `${settings.size}v${settings.size} · ${fieldName} · You play ${guestTeam} vs ${hostTeam}`;
+      matchSummary.textContent = `${setupSummary(settings)} · You play ${guestTeam} vs ${hostTeam}`;
       replyOut.value = replyCode;
       guestReplyBox.hidden = false;
       say('Copy the reply code and send it to your host.');

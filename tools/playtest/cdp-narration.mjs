@@ -37,15 +37,15 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
   const menuFetched = await evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('assets/narration/')).length");
   assert.equal(menuFetched, 0, 'No narration audio may be fetched before kickoff');
 
-  // Default narration language is Greek ('el') with Ελληνικά listed first; saved English choice persists across reload.
-  assert.equal(await evaluate("document.querySelector('#narration-state').textContent"), 'Ελληνικά', 'Greek narration is default');
+  // Default narration language is Random ('Τυχαίος (Random)') listed first; saved English choice persists across reload.
+  assert.equal(await evaluate("document.querySelector('#narration-state').textContent"), 'Τυχαίος (Random)', 'Random Greek narration is default');
   // Open Narration settings page, verify order, controls & persistence.
   await evaluate("document.querySelector('#menu-narration').click()");
   await waitFor("document.querySelector('#front')?.dataset.page === 'narration'");
   assert.deepEqual(
     await evaluate("[...document.querySelectorAll('#menu-narration-lang input')].map(i => i.value)"),
-    ['el', 'en', 'off'],
-    'Ελληνικά listed first in Narration menu',
+    ['random', 'el', 'el-church', 'el-street', 'en', 'off'],
+    'Random and the 3 Greek commentators listed before English and Off in Narration menu',
   );
   // A fresh profile (no saved volume) must start at the 85% default, not silent.
   assert.equal(await evaluate("document.querySelector('#menu-narration-vol').value"), '85', 'fresh profile narration volume is 85%');
@@ -56,15 +56,15 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
     vol.value = '70'; vol.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await shot('narration-settings');
-  assert.equal(await evaluate("localStorage.getItem('papifa.narration.v2')"), 'en');
+  assert.equal(await evaluate("localStorage.getItem('papifa.narration.v3')"), 'en');
   assert.equal(await evaluate("localStorage.getItem('papifa.narrationVol.v2')"), '0.7');
 
   await reloadPage(send, evaluate);
   await waitFor("document.querySelector('#front')?.dataset.ready === 'true' && document.querySelector('#front').dataset.page === 'title'");
-  assert.equal(await evaluate("document.querySelector('#narration-state').textContent"), 'English', 'Saved English preference beats default Greek');
+  assert.equal(await evaluate("document.querySelector('#narration-state').textContent"), 'English', 'Saved English preference beats default Random');
 
   // Switch to English (85%) and enter match.
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'en'); localStorage.setItem('papifa.narrationVol.v2', '0.85');`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'en'); localStorage.setItem('papifa.narrationVol.v2', '0.85');`);
   await reloadPage(send, evaluate);
   await enterMatch(evaluate, send);
   await send('Debugger.enable');
@@ -121,12 +121,12 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
   })()`, 10000);
   assert.ok(afterPrayer.played.some((p) => p.lang === 'en' && (p.clipId === 'prayer_with_jesus' || p.clipId.startsWith('prayer_jesus_'))));
 
-  // ---------- 3. Pause menu switch to Greek -> Greek goal clip plays ----------
+  // ---------- 3. Pause menu switch to Greek Church commentator -> el-church goal clip plays ----------
   await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyP', key: 'p', windowsVirtualKeyCode: 80 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyP', key: 'p', windowsVirtualKeyCode: 80 });
   await waitFor("document.querySelector('#pause-menu')?.open === true");
   await evaluate(`(() => {
-    const r = document.querySelector('#pause-narration-lang input[value="el"]');
+    const r = document.querySelector('#pause-narration-lang input[value="el-church"]');
     r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await shot('pause-narration');
@@ -142,9 +142,9 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
   const afterElGoal = await waitFor(`(async () => {
     const { getNarrationDebug } = await import('./src/narration.js');
     const st = getNarrationDebug();
-    return st?.played.some((p) => p.lang === 'el' && p.clipId.startsWith('goal_jesus_')) ? st : null;
+    return st?.played.some((p) => p.lang === 'el-church' && p.clipId.startsWith('goal_jesus_')) ? st : null;
   })()`, 10000);
-  assert.ok(afterElGoal.played.some((p) => p.lang === 'el' && p.clipId.startsWith('goal_jesus_')), `EL Jesus goal played: ${JSON.stringify(afterElGoal.played)}`);
+  assert.ok(afterElGoal.played.some((p) => p.lang === 'el-church' && p.clipId.startsWith('goal_jesus_')), `EL Church Jesus goal played: ${JSON.stringify(afterElGoal.played)}`);
 
   // Verify KeyM mutes everything (soundEnabled becomes false & active narration stops).
   await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyM', key: 'm', windowsVirtualKeyCode: 77 });
@@ -162,7 +162,7 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
 
   // ---------- 4. Narration Off = ZERO fetches and ZERO clips played on kickoff + goal ----------
   await send('Debugger.disable');
-  await evaluate("localStorage.setItem('papifa.narration.v2', 'off')");
+  await evaluate("localStorage.setItem('papifa.narration.v3', 'off')");
   await send('Page.navigate', { url });
   await enterMatch(evaluate, send);
   await send('Debugger.enable');

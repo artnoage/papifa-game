@@ -3,12 +3,16 @@ import { teamStats } from './stats.js';
 
 export const ACTIONS = ['passPressed', 'shootPressed', 'shootReleased', 'switchPressed', 'switchToAim',
   'throughPressed', 'oneTwoPressed', 'chipReleased', 'knockOnPressed', 'pressPressed', 'pausePressed',
-  'prayerJesus', 'prayerMary', 'prayerGeorge', 'prayerPhanourios'];
+  'prayerJesus', 'prayerMary', 'prayerGeorge', 'prayerPhanourios',
+  // Arcade buttons A and C travel as raw presses: the host's sim decides pass/switch and lob/slide (B and D reuse shoot and sprint).
+  'arcadeA', 'arcadeC'];
 const HELD = ['sprint', 'shootHeld', 'prayerHeld', 'autoRun'];
 const flags = [...HELD, ...ACTIONS];
-const anims = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'dive', 'celebrate', 'catch', 'parry', 'slide', 'header', 'chest'];
+const anims = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'dive', 'celebrate', 'catch', 'parry', 'slide', 'header', 'chest', 'fouled', 'foul_call', 'penalty_run'];
 const kinds = [null, 'pass', 'shot', 'through', 'lofted', 'clear', 'onetwo', 'knock', 'chip', 'head', 'chest', 'catch', 'parry', 'dive', 'slide'];
 const prayerKinds = [null, 'jesus', 'mary', 'george', 'phanourios'];
+const phases = ['play', 'goal', 'over', 'foul', 'setpiece'];
+const setpieceKinds = ['free', 'penalty'];
 const statKeys = Object.keys(teamStats());
 const ms = seconds => Math.round(seconds * 1000);
 const cm = metres => Math.round(metres * 100);
@@ -45,6 +49,13 @@ export function packState(m, presentation) {
   ];
   return {
     t: ms(m.t), clock: ms(m.clock), phase: m.phase, phaseT: ms(m.phaseT), view: presentation,
+    gameplay: m.gameplay === 'arcade' ? 'arcade' : 'sim',
+    // [kind, team, spot x, spot z, taker slot] while a free kick or penalty is set up, else null.
+    setpiece: m.setpiece ? [
+      Math.max(0, setpieceKinds.indexOf(m.setpiece.kind)), m.setpiece.team === 1 ? 1 : 0,
+      cm(clamp(m.setpiece.spot?.x ?? 0, -60, 60)), cm(clamp(m.setpiece.spot?.z ?? 0, -40, 40)),
+      typeof m.setpiece.taker === 'number' ? m.setpiece.taker : slot(m.setpiece.taker),
+    ] : null,
     score: [...m.score], humans: m.humans.map(slot),
     charge: m.charges.map((c, i) => m.chargings[i] ? Math.round(255 * c) : -1),
     prayers: (m.prayers ?? []).map(pr => [
@@ -65,7 +76,10 @@ export function validState(s) {
   if (!s || !Array.isArray(s.actors) || ![7, 11].includes(s.actors.length)) return false;
   const players = s.actors.length - 1;
   return int(s.t, 0, 10000000) && int(s.clock, 0, 10000000) && int(s.phaseT, -1000, 10000)
-    && ['play', 'goal', 'over'].includes(s.phase) && ['live', 'opening', 'pause', 'replay', 'replayPaused'].includes(s.view)
+    && phases.includes(s.phase) && ['arcade', 'sim'].includes(s.gameplay)
+    && (s.setpiece === null || (tuple(s.setpiece, 5) && int(s.setpiece[0], 0, setpieceKinds.length - 1) && int(s.setpiece[1], 0, 1)
+      && int(s.setpiece[2], -6000, 6000) && int(s.setpiece[3], -4000, 4000) && int(s.setpiece[4], -1, players - 1)))
+    && ['live', 'opening', 'pause', 'replay', 'replayPaused'].includes(s.view)
     && numbers(s.score, 2) && s.score.every(n => n >= 0)
     && tuple(s.humans, 2) && s.humans.every((n, t) => n === -1 || int(n, t * players / 2, (t + 1) * players / 2 - 1))
     && tuple(s.charge, 2) && s.charge.every(n => int(n, -1, 255))
@@ -84,6 +98,9 @@ export function applyState(m, left, right, alpha) {
   m.clock = mix(left.clock, right.clock, u) / 1000;
   m.phaseT = mix(left.phaseT, right.phaseT, u) / 1000;
   m.phase = left.phase;
+  m.gameplay = left.gameplay;
+  const sp = left.setpiece;
+  m.setpiece = sp ? { kind: setpieceKinds[sp[0]], team: sp[1], spot: { x: sp[2] / 100, z: sp[3] / 100 }, taker: m.players[sp[4]] ?? null } : null;
   for (let i = 0; i < left.actors.length; i++) {
     const p = m.players[i] ?? m.referee, a = left.actors[i], b = right.actors[i];
     p.pos.x = mix(a[0], b[0], u) / 100;

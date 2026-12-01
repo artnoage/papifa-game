@@ -364,7 +364,7 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
 
   function render(m, dt) {
     venue ??= buildVenue(scene, renderer, teams, m.pitch, lowQuality, handheld);
-    venue.update?.(dt);
+    venue.update?.(dt, m);
     if (replay) { renderReplay(dt); return; }
     if (m !== recordedMatch) {
       _ballHoldBlend = 0;
@@ -465,7 +465,10 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
   return {
     render, pitchTarget, startOpening, opening: () => opening !== null, skipOpening: () => { opening = null; },
     startReplay, replaying: () => replay !== null, replayTime: () => replay ? replay.t : null, skipReplay: () => { replay = null; },
-    recordPrayerEvents: (m, events) => prayerFx.recordEvents(m, events),
+    recordPrayerEvents: (m, events) => {
+      prayerFx.recordEvents(m, events);
+      if (venue?.react) for (const e of events) venue.react(e.type, e);   // the crowd cheers, groans and applauds
+    },
     setPostRender,
     setSpringsEnabled, getSpringStats,
     // Per team: { x, z, auto } unit direction for the controlled priest's arrow, or null to follow his facing.
@@ -474,10 +477,14 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
 }
 
 // ---------- priests ----------
-const ONE_SHOT = new Set(['pass', 'kick', 'chip', 'punt', 'knock', 'header', 'chest', 'tackle', 'slide', 'dive', 'dive_R', 'catch', 'parry', 'parry_R', 'whistle']);
+const ONE_SHOT = new Set(['pass', 'kick', 'chip', 'punt', 'knock', 'header', 'chest', 'tackle', 'slide', 'fouled', 'penalty_run', 'dive', 'dive_R', 'catch', 'parry', 'parry_R', 'whistle', 'foul_call']);
 const TRANSITION_FADE = {
   'run>sprint': 0.18, 'sprint>run': 0.18,
   'run>kick': 0.13,   'sprint>kick': 0.13,  'idle>kick': 0.11,
+  'penalty_run>kick': 0.10, 'idle>penalty_run': 0.12, 'penalty_run>idle': 0.18,
+  'run>fouled': 0.08, 'sprint>fouled': 0.08, 'idle>fouled': 0.10,
+  'fouled>idle': 0.22, 'fouled>run': 0.20, 'fouled>sprint': 0.20,
+  'idle>foul_call': 0.10, 'run>foul_call': 0.12, 'foul_call>idle': 0.20, 'foul_call>run': 0.18,
   'run>chip': 0.11,   'sprint>chip': 0.11,  'idle>chip': 0.10,
   'run>punt': 0.12,   'sprint>punt': 0.12,  'idle>punt': 0.10,
   'run>pass': 0.12,   'sprint>pass': 0.12,  'idle>pass': 0.10,
@@ -817,6 +824,9 @@ class PriestView {
     ) {
       const target = p.moveKind === 'head' ? 'header' : 'chest';
       return this.actions?.[target] ? target : (p.anim === 'header' || p.anim === 'chest' ? 'idle' : p.anim);
+    }
+    if (p.team === null && p.anim === 'foul_call') {
+      return this.actions?.foul_call ? 'foul_call' : (this.actions?.whistle ? 'whistle' : 'idle');
     }
     return p.team === null && p.anim === 'celebrate' && this.actions?.whistle ? 'whistle' : p.anim;
   }
@@ -1889,7 +1899,7 @@ export class SecondarySpringRig {
     const fwdX = Math.cos(facing), fwdZ = Math.sin(facing);
     const leftX = fwdZ, leftZ = -fwdX;
     const isSlideOrDive = clipName === 'slide' || clipName === 'dive' || clipName === 'dive_R';
-    const lowFloor = isSlideOrDive || (clipName === 'celebrate' && this.priestId === 'nikolai');
+    const lowFloor = isSlideOrDive || (clipName === 'celebrate' && (this.priestId === 'nikolai' || this.priestId === 'seraphim'));
     const sc = this.worldScale;
     const floorY = (lowFloor ? 0.024 : 0.042) * sc;
     const capPad = 0.0055 * sc;

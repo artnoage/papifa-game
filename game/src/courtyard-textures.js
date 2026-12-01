@@ -236,8 +236,10 @@ export function gardenTexture(pitch, low) {
   ctx.scale(scale, scale);
   ctx.fillStyle = '#87946c';
   ctx.fillRect(-orchardWidth / 2, -orchardDepth / 2, orchardWidth, orchardDepth);
-  mottle(ctx, random, 53, 38, -orchardWidth / 2, -orchardDepth / 2, orchardWidth, orchardDepth, .78);
-  mottle(ctx, random, 132, 94, -orchardWidth / 2, -orchardDepth / 2, orchardWidth, orchardDepth, .50);
+  // Softer growth patches than before: the old blotches read as camouflage in the wide shots.
+  mottle(ctx, random, 53, 38, -orchardWidth / 2, -orchardDepth / 2, orchardWidth, orchardDepth, .42);
+  mottle(ctx, random, 132, 94, -orchardWidth / 2, -orchardDepth / 2, orchardWidth, orchardDepth, .32);
+  mottle(ctx, random, 410, 320, -orchardWidth / 2, -orchardDepth / 2, orchardWidth, orchardDepth, .22);
   // The processional path passes the stone steps and curves into the olive grove.
   const paths = new Path2D();
   paths.moveTo(-81, -36);

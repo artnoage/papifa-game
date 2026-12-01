@@ -3,7 +3,7 @@ import { narrationVolume, setNarrationVolume, setSoundEnabled, soundEnabled, sta
 import { narrationLang, narrationLangLabel, setNarrationLang } from './narration.js';
 import { readPreference, savePreference } from './preferences.js';
 import { FIELDS, matchSetup } from './fields.js';
-import { defaultControlDevice, showControlDevice } from './control-guide.js';
+import { defaultControlDevice, showControlDevice, showGameplay } from './control-guide.js';
 import { createDeviceClaim, deviceLabel, isTouchOnlyDevice } from './device-claim.js';
 import { createRoomLobby } from './online-room.js';
 
@@ -19,7 +19,7 @@ let level = params.has('level')
   ? resolveLevel(params.get('level'), 'normal')
   : resolveLevel(readPreference('level.v1'), 'normal');
 let team = teamsForKit(params.get('kit'))[0];
-const setup = matchSetup(params);
+const setup = matchSetup(params, { savedGameplay: readPreference('gameplay.v1'), touchOnly: isTouchOnlyDevice() });
 let titlePreview;
 let starting = false;
 let teamsPadRaf = 0;
@@ -302,7 +302,7 @@ async function startTutorial(padIndex) {
     const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS.courtyard.load()]);
     front.hidden = true;
     $('match-shell').hidden = false;
-    startGame({ size: 5, field: 'courtyard', kit: team.id, level: 'normal', devices: [{ type: 'gamepad', index: padIndex }, null], tutorial: true }, buildVenue);
+    startGame({ size: 5, field: 'courtyard', gameplay: 'sim', kit: team.id, level: 'normal', devices: [{ type: 'gamepad', index: padIndex }, null], tutorial: true }, buildVenue);
     $('match-shell').focus({ preventScroll: true });
   } catch {
     front.hidden = false;
@@ -366,7 +366,7 @@ async function kickOff() {
   startAudio();  // The kickoff gesture unlocks audio before loading the venue.
   $('kick-off').disabled = true;
   $('kit-options').disabled = true;
-  $('match-size').disabled = $('match-field').disabled = true;
+  $('match-size').disabled = $('match-field').disabled = $('match-gameplay').disabled = true;
   $('kickoff-label').textContent = 'Loading pitch…';
   $('kickoff-error').textContent = '';
   front.setAttribute('aria-busy', 'true');
@@ -375,6 +375,7 @@ async function kickOff() {
   if (params.has('level')) setParam('level', level);
   if (params.has('size')) setParam('size', String(setup.size));
   if (params.has('field')) setParam('field', setup.field);
+  if (params.has('gameplay')) setParam('gameplay', setup.gameplay);
   const st = claim.state();
   const devices = st.ready ? st.devices : [defaultControlDevice(), null];
   try {
@@ -391,7 +392,7 @@ async function kickOff() {
     starting = false;
     $('kick-off').disabled = false;
     $('kit-options').disabled = false;
-    $('match-size').disabled = $('match-field').disabled = false;
+    $('match-size').disabled = $('match-field').disabled = $('match-gameplay').disabled = false;
     $('kickoff-label').textContent = 'Kick off';
     front.removeAttribute('aria-busy');
   }
@@ -464,6 +465,27 @@ $('kit-options').addEventListener('change', e => { team = teamsForKit(e.target.v
 for (const [id, field] of Object.entries(FIELDS)) $('match-field').add(new Option(field.name, id));
 $('match-field').value = setup.field;
 $('match-size').querySelector('input[value="' + setup.size + '"]').checked = true;
+// Arcade or Simulation, chosen on the team page or on the controls page (which then lists that set).
+function showGameplayChoice() {
+  for (const id of ['match-gameplay', 'controls-gameplay']) {
+    const option = $(id)?.querySelector('input[value="' + setup.gameplay + '"]');
+    if (option) option.checked = true;
+  }
+  $('gameplay-state').textContent = setup.gameplay === 'arcade' ? 'Arcade' : 'Simulation';
+  showGameplay(setup.gameplay);
+}
+function setGameplay(value) {
+  setup.gameplay = value === 'arcade' ? 'arcade' : 'sim';
+  savePreference('gameplay.v1', setup.gameplay);
+  setParam('gameplay', setup.gameplay);
+  showGameplayChoice();
+}
+const chooseGameplay = e => setGameplay(e.target.value);
+// The title menu's Gameplay row flips between the two versions.
+$('menu-gameplay').addEventListener('click', () => setGameplay(setup.gameplay === 'arcade' ? 'sim' : 'arcade'));
+$('match-gameplay').addEventListener('change', chooseGameplay);
+$('controls-gameplay')?.addEventListener('change', chooseGameplay);
+showGameplayChoice();
 $('match-field').addEventListener('change', e => { setup.field = e.target.value; setParam('field', setup.field); });
 $('match-size').addEventListener('change', e => {
   setup.size = Number(e.target.value);

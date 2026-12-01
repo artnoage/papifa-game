@@ -10,7 +10,13 @@ export function showControlDevice(device) {
   document.body.classList.toggle('touch-enabled', device.type === 'touch');
 }
 
-export function createMatchGuide(owners) {
+// Help text marked .arcade-only / .sim-only follows the gameplay (menu choice, then the match's own).
+export function showGameplay(gameplay) {
+  document.body.dataset.gameplay = gameplay === 'arcade' ? 'arcade' : 'sim';
+}
+
+export function createMatchGuide(owners, gameplay = 'sim') {
+  showGameplay(gameplay);
   showControlDevice(owners[0].device);
   const select = byId('guide-owner').querySelector('select');
   if (owners.length > 1 && owners[0].device.type !== owners[1].device.type) {
@@ -43,7 +49,8 @@ export function createMatchGuide(owners) {
       const attacking = !!human && match.ball.owner === human, keeper = attacking && human.isGK;
       const aiming = inputs[line.team]?.aim;
       let hint;
-      if (line.type === 'gamepad') hint = keeper ? 'padKeeper' : 'pad';
+      if (gameplay === 'arcade') hint = line.type === 'gamepad' ? 'padArcade' : 'arcadeKeys';
+      else if (line.type === 'gamepad') hint = keeper ? 'padKeeper' : 'pad';
       else if (keeper) hint = aiming ? 'keeperAim' : 'keeperKeys';
       else if (aiming) hint = attacking ? 'attack' : 'defend';
       else hint = 'keys';

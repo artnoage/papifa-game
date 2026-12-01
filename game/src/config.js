@@ -14,6 +14,26 @@ export const STAMINA = { drain: 1 / 9, regenRun: 1 / 7, regenIdle: 1 / 3.5, tire
 // visualRadius is the drawn ball; radius is the sim's (balance is tuned on it).
 export const BALL = { radius: 0.3, visualRadius: 0.22, rollFriction: 1.0, airDrag: 0.15, gravity: 20, bounce: 0.5, wallBounce: 0.65, pickupRadius: 0.95 };
 export const MATCH = { seconds: 180, celebrate: 2.2 };
+// Fouls and set pieces (in both Arcade and Simulation modes; no cards).
+export const FOUL = {
+  coneHalfDeg: 22,       // ±22° straight in front of and behind carrier's running direction (or facing when still)
+  foulPause: 1.2,        // seconds in 'foul' phase while referee calls and victim falls
+  freeKickGap: 6,        // minimum metres opponents are pushed back from the free-kick spot
+  setpieceTimeout: 5,    // seconds before a free kick is taken automatically
+  penaltyTimeout: 4,     // seconds before a penalty is struck automatically
+  penaltyRunTime: 0.72,  // seconds of penalty_run approach before impact
+  penaltySpotDist: 8.5,  // metres from goal line (inside the 9 m penalty box)
+};
+// Arcade possession tunables (sticky ball, direct side-tackle steals, brief shield & stagger).
+export const ARCADE = {
+  shieldTime: 0.6,       // seconds the new owner is protected from being stripped straight back
+  loserStun: 0.55,       // short stagger for the stripped carrier
+  turnRateBoost: 1.55,   // snappier carrier turning with sticky ball
+  dribbleFollow: 45,     // tighter exponential follow rate so turns never lose the ball
+  // The CPU team is slowed in Arcade, where sticky balls and clean steals made it too strong:
+  // 10% at normal, more on the easier levels. Only a team with no human on it; 2-player and online are untouched.
+  cpuSlow: { veryEasy: 0.2, easy: 0.15, normal: 0.1, hard: 0, veryHard: 0 },
+};
 // Prayers (v4 + Task H + Task O): 2 slots per team per match (any mix of Jesus, Mary, St George and St Phanourios),
 // 2.0 s charge, 0.5 s drain; each blessing lasts its own time (durations below).
 export const PRAYER = {
@@ -49,11 +69,11 @@ export const AI_LEVELS = {
   //          decision interval (s), utility noise, pressing, sweeper, man-marking, cover man, through balls, shot threshold,
   //          keeper care (how much room he insists on before releasing; your own keeper always plays at hard),
   //          plus optional handicaps (defaulting to neutral for Hard): slide, speed, tackle, gkSave, boxRoom.
-  veryEasy: { reaction: 0.9,  noise: 0.6,  press: 0.08, sweep: 0, mark: 0, cover: 0, through: 0, chip: 0, shotMin: 0.38, gkCare: 0.1, slide: 0.12, speed: 0.66, tackle: 0.38, gkSave: 0.35, boxRoom: 2.8, shotSkill: 0.85, pray: 'veryEasy' },
-  easy:     { reaction: 0.5,  noise: 0.4,  press: 0.3,  sweep: 0, mark: 0, cover: 0, through: 0, shotMin: 0.3,  gkCare: 0.2, speed: 0.90, pray: 'easy' },
-  normal:   { reaction: 0.5,  noise: 0.35, press: 0.3,  sweep: 1, mark: 0, cover: 0, through: 1, shotMin: 0.33, gkCare: 0.35, speed: 0.95, pray: 'normal' },
-  hard:     { reaction: 0.22, noise: 0.1,  press: 1,    sweep: 1, mark: 1, cover: 1, through: 1, shotMin: 0.18, gkCare: 1, speed: 1, pray: 'hard' },
-  veryHard: { reaction: 0.15, noise: 0.05, press: 1,    sweep: 1, mark: 1, cover: 1, through: 1, shotMin: 0.18, gkCare: 1, speed: 1.05, tackle: 1.15, gkSave: 1.15, pray: 'hard' },
+  veryEasy: { reaction: 0.9,  noise: 0.6,  press: 0.08, sweep: 0, mark: 0, cover: 0, through: 0, chip: 0, shotMin: 0.38, gkCare: 0.1, slide: 0.12, speed: 0.66, tackle: 0.38, gkSave: 0.35, boxRoom: 2.8, shotSkill: 0.85, foulRisk: 0.45, penSave: 0.22, pray: 'veryEasy' },
+  easy:     { reaction: 0.5,  noise: 0.4,  press: 0.3,  sweep: 0, mark: 0, cover: 0, through: 0, shotMin: 0.3,  gkCare: 0.2, speed: 0.90, foulRisk: 0.16, penSave: 0.32, pray: 'easy' },
+  normal:   { reaction: 0.5,  noise: 0.35, press: 0.3,  sweep: 1, mark: 0, cover: 0, through: 1, shotMin: 0.33, gkCare: 0.35, speed: 0.95, foulRisk: 0.06, penSave: 0.42, pray: 'normal' },
+  hard:     { reaction: 0.22, noise: 0.1,  press: 1,    sweep: 1, mark: 1, cover: 1, through: 1, shotMin: 0.18, gkCare: 1, speed: 1, foulRisk: 0.008, penSave: 0.55, pray: 'hard' },
+  veryHard: { reaction: 0.15, noise: 0.05, press: 1,    sweep: 1, mark: 1, cover: 1, through: 1, shotMin: 0.18, gkCare: 1, speed: 1.05, tackle: 1.15, gkSave: 1.15, foulRisk: 0.004, penSave: 0.62, pray: 'hard' },
 };
 export const AI = AI_LEVELS.hard;
 
@@ -66,7 +86,8 @@ export function resolveLevel(value, fallback = 'normal') {
 }
 
 // Clip names the game asks for; the Blender rig must export clips with these names (see docs/rig-spec.md).
-export const CLIPS = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'dive', 'celebrate'];
+// Patriarch (referee) additionally exports 'whistle' (goal call) and 'foul_call' (foul whistle-and-point).
+export const CLIPS = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'fouled', 'penalty_run', 'dive', 'celebrate'];
 // Fallback ground speeds (m/s) the run/sprint clips were authored at; a GLB overrides them per clip via animation extras.refSpeed.
 export const CLIP_REF_SPEED = { run: 4.5, sprint: 7.5 };
 

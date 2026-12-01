@@ -1,4 +1,4 @@
-// Usage: node tools/playtest/cdp-playtest.mjs http://127.0.0.1:8790/ <outdir> [--touch | --kits]
+// Usage: node tools/playtest/cdp-playtest.mjs http://127.0.0.1:8790/ <outdir> [--touch | --arcade | --kits]
 // Drive the game in headless Chromium over CDP: real key events, HUD reads, screenshots, FPS.
 // node playtest.mjs <url> <outdir>
 import { spawn } from 'node:child_process';
@@ -100,6 +100,10 @@ try {
   } else if (process.argv.includes('--touch')) {
     const { runTouchPlaytest } = await import('./cdp-touch.mjs');
     await runTouchPlaytest({ url, send, evaluate, shot });
+    if (consoleLines.some((line) => line.startsWith('EXCEPTION '))) throw new Error(consoleLines.join('\n'));
+  } else if (process.argv.includes('--arcade')) {
+    const { runArcadePlaytest } = await import('./cdp-arcade.mjs');
+    await runArcadePlaytest({ url, send, evaluate, shot });
     if (consoleLines.some((line) => line.startsWith('EXCEPTION '))) throw new Error(consoleLines.join('\n'));
   } else if (process.argv.includes('--local2p')) {
     const { checkLocal2P } = await import('./cdp-local-2p.mjs');

@@ -1,13 +1,17 @@
 import { createButtonGestures } from './gestures.js';
 
-export function createTouchControls(root) {
+// Arcade swaps Switch / Pass / Shoot for four context buttons A-D (labels follow possession) and sprints on
+// D instead of the stick rim. Simulation keeps the original layout.
+export function createTouchControls(root, { gameplay = 'sim' } = {}) {
   if (!navigator.maxTouchPoints) return null;
+  const arcade = gameplay === 'arcade';
 
   const stick = root.querySelector('[data-control="move"]');
   const thumb = stick.firstElementChild;
   const shoot = root.querySelector('[data-control="shoot"]');
   const pass = root.querySelector('[data-control="pass"]');
   const pray = root.querySelector('[data-control="pray"]');
+  const [arcadeA, arcadeB, arcadeC, arcadeD] = ['a', 'b', 'c', 'd'].map(k => root.querySelector(`[data-arcade="${k}"]`));
   const prayChoices = root.querySelector('#touch-prayer-choices');
   const prayJesus = root.querySelector('[data-prayer-choice="jesus"]');
   const prayMary = root.querySelector('[data-prayer-choice="mary"]');
@@ -29,7 +33,7 @@ export function createTouchControls(root) {
     x = dx / scale;
     z = dz / scale;
     thumb.style.transform = `translate(${x * radius}px, ${z * radius}px)`;
-    sprint = distance >= radius * 0.9;
+    sprint = !arcade && distance >= radius * 0.9;
     if (distance < radius * 0.15) { x = 0; z = 0; }
   }
 
@@ -58,6 +62,8 @@ export function createTouchControls(root) {
     } else if (up && control === shoot) {
       pending.add('shootReleased');
       if (swipeUp) pending.add('chipReleased');
+    } else if (control === arcadeB) {
+      pending.add('shootReleased');                       // also on cancel: a held B never stays charging
     } else if (up && control === prayJesus) {
       pending.add('prayerJesus');
     } else if (up && control === prayMary) {
@@ -66,7 +72,7 @@ export function createTouchControls(root) {
       pending.add('prayerGeorge');
     } else if (up && control === prayPhanourios) {
       pending.add('prayerPhanourios');
-    } else if (up && control === stick && start.centreTap && performance.now() - start.at <= 220) {
+    } else if (up && !arcade && control === stick && start.centreTap && performance.now() - start.at <= 220) {
       gestures.sprintTap();
     }
     letGo(control);
@@ -81,7 +87,9 @@ export function createTouchControls(root) {
       owners.set(control, { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), centreTap: true });
       control.classList.add('held');
       if (control === stick) steer(event);
-      else if (control === shoot) pending.add('shootPressed');
+      else if (control === shoot || control === arcadeB) pending.add('shootPressed');
+      else if (control === arcadeA) pending.add('arcadeA');   // A and C act on touch-down: no swipes in Arcade
+      else if (control === arcadeC) pending.add('arcadeC');
       else if (action === 'switch') gestures.beginSwitch();
     });
     control.addEventListener('pointerup', end);
@@ -94,7 +102,9 @@ export function createTouchControls(root) {
       if (control === prayMary) { pending.add('prayerMary'); return; }
       if (control === prayGeorge) { pending.add('prayerGeorge'); return; }
       if (control === prayPhanourios) { pending.add('prayerPhanourios'); return; }
-      if (control === pray) return;
+      if (control === pray || control === arcadeD) return;
+      if (control === arcadeA || control === arcadeC) { pending.add(control === arcadeA ? 'arcadeA' : 'arcadeC'); return; }
+      if (control === arcadeB) { pending.add('shootPressed'); pending.add('shootReleased'); return; }
       pending.add(action + 'Pressed');
       if (control === shoot) pending.add('shootReleased');
     });
@@ -104,13 +114,14 @@ export function createTouchControls(root) {
   });
   root.addEventListener('contextmenu', (event) => event.preventDefault());
   document.body.classList.add('touch-enabled');
+  root.dataset.gameplay = arcade ? 'arcade' : 'sim';
   root.hidden = false;
 
   return {
     poll(input) {
       if (x || z) { input.move.x = x; input.move.z = z; }
-      input.sprint ||= sprint;
-      input.shootHeld ||= owners.has(shoot);
+      input.sprint ||= sprint || owners.has(arcadeD);
+      input.shootHeld ||= owners.has(shoot) || owners.has(arcadeB);
       input.prayerHeld ||= Boolean(pray && owners.has(pray));
       gestures.poll();
       for (const edge of pending) input[edge] = true;
@@ -126,6 +137,16 @@ export function createTouchControls(root) {
     },
     setPassLabel(label) {
       if (pass.textContent !== label) pass.textContent = label;
+    },
+    // labels = { a, b, c, d }: the word each Arcade button does right now (the letter stays in its corner).
+    setArcadeLabels(labels) {
+      for (const [button, key] of [[arcadeA, 'a'], [arcadeB, 'b'], [arcadeC, 'c'], [arcadeD, 'd']]) {
+        const word = button?.firstElementChild;
+        if (!word || word.textContent === labels[key]) continue;
+        word.textContent = labels[key];
+        button.setAttribute('aria-label', key.toUpperCase() + ': ' + labels[key]);
+        button.dataset.label = labels[key].toLowerCase();
+      }
     },
     updatePrayer(pr, enabled = true) {
       if (!pray) return;

@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { addBuildings, GeometryBatch } from './courtyard-buildings.js';
+import { addBuildings, bannerXs, GeometryBatch, terracePlace, terraceSections } from './courtyard-buildings.js';
+import { createCrowd, crowdRow, CROWD_PALETTES } from './crowd.js';
+import { addPitchside, iconTexture } from './pitchside.js';
 import {
+  randomSource,
   gardenTexture,
   netTexture,
   orchardDepth,
@@ -9,7 +12,7 @@ import {
   turfSize,
   turfTexture,
 } from './courtyard-textures.js';
-import { addSkyAndRidges, LOOKS, setToneMapping, SKIES } from './venue-look.js';
+import { addSkyAndRidges, advanceClouds, CLOUDS, LOOKS, setToneMapping, SKIES, withCloudShadows } from './venue-look.js';
 
 function floor(width, depth, y, material) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), material);
@@ -179,6 +182,8 @@ export function addPitch(scene, renderer, teams, pitch, low, handheld, { frost =
   // per-channel gain of the light, and the calibrated gain then restores main's stripes exactly, where
   // the Neutral curve would deepen the dark stripes and grey the light ones.
   const turfMaterial = new THREE.MeshLambertMaterial({ map: turfTexture(pitch, low, aniso, frost, look.turf), toneMapped: false });
+  CLOUDS.uCloudAmount.value = look.clouds ?? 0.3;
+  if (!low) withCloudShadows(turfMaterial);
   const grass = floor(turf.length, turf.width, 0, turfMaterial);
   grass.name = 'Mown pitch';
   grass.receiveShadow = true;
@@ -197,11 +202,65 @@ export function addCourtyard(scene, renderer, teams, pitch, low, handheld) {
     low ? { color: 0xab9c84 } : { color: 0xf0e3ce, map: pavingTexture(Math.min(renderer.capabilities.getMaxAnisotropy(), 2)) },
   );
   const turf = turfSize(pitch), pavedX = pitch.length / 2 + 4.2, pavedZ = pitch.width / 2 + 6;
+  if (!low) withCloudShadows(stone);
   group.add(groundBorder(stone, turf.length / 2, turf.width / 2, pavedX, pavedZ, true));
   const orchard = new THREE.MeshBasicMaterial({ map: gardenTexture(pitch, low) });
+  if (!low) withCloudShadows(orchard);
   group.add(groundBorder(orchard, pavedX, pavedZ, orchardWidth / 2, orchardDepth / 2, false));
   const trees = addBuildings(group, pitch, low, !low && !handheld);
   group.add(groundShadows(trees, sunSide, pitch));
+  const W = pitch.width / 2;
+  // A fresco of the patron saint over the church door, facing the pitch.
+  const fresco = new THREE.Mesh(new THREE.PlaneGeometry(.78, .95), new THREE.MeshLambertMaterial({ map: iconTexture() }));
+  fresco.position.set(pitch.length / 2 + 10.7 - 4.79, 3.77, -W + 7.9);
+  fresco.rotation.y = -Math.PI / 2;
+  fresco.name = 'Church door fresco';
+  group.add(fresco);
+  const side = addPitchside(group, { pitch, z: -W - .95, iconZ: -W - .85, low });
+  const crowd = courtyardCrowd(group, pitch, teams, side.seats, low, handheld);
   scene.add(group);
-  return { group, landmark: new THREE.Vector3(pitch.length / 2 + 10, 5.5, -pitch.width / 2 + 5.5) };
+  return {
+    group,
+    landmark: new THREE.Vector3(pitch.length / 2 + 10, 5.5, -pitch.width / 2 + 5.5),
+    update(dt, m) { advanceClouds(dt); side.update(dt); crowd.update(dt, m); },
+    react: crowd.react,
+  };
+}
+
+// Who watches where: seated and standing people on the three terraces, a seated front row on the
+// touchline benches, children sitting on the far arcade, and standing groups by the west corners.
+// Team 0's supporters fill the west half, team 1's the east half.
+function courtyardCrowd(group, pitch, teams, seats, low, handheld) {
+  const r = randomSource(2024), L = pitch.length / 2, W = pitch.width / 2;
+  const tier = low ? 2 : handheld ? 1 : 0;
+  const keep = [.9, .75, .55][tier], rows = low ? 2 : 3, spacing = [0.92, 1.1, 1.4][tier];
+  const westEast = (x) => (x < 0 ? 0 : 1);
+  const stands = [], east = [], front = [], ends = [];
+  terraceSections(pitch).forEach((section, si) => {
+    const n = Math.round(section.length / spacing);
+    for (let row = 0; row < rows; row++) {
+      for (let i = 0; i < n; i++) {
+        if (r() > keep * .9) continue;
+        const along = (i + .5 + (r() - .5) * .4) * section.length / n - section.length / 2;
+        const spot = terracePlace(section, row, along), seated = r() < .55;
+        const team = r() < .2 ? 2 : si === 2 ? (spot.z > W / 3 ? 0 : 1) : westEast(spot.x);
+        (si === 2 ? east : stands).push({ ...spot, y: seated ? spot.y - .45 : spot.y, z: spot.z + (seated ? .12 : (r() - .5) * .2), yaw: section.yaw + (r() - .5) * .5, seated, team });
+      }
+    }
+  });
+  for (const seat of seats) if (r() < keep * .85) front.push({ ...seat, team: r() < .15 ? 2 : westEast(seat.x) });
+  // Children perched on the far arcade, kept clear of the banner poles and the kiosk.
+  const poles = bannerXs(pitch, low);
+  for (let i = 0; i < [12, 8, 4][tier]; i++) {
+    const x = (r() - .5) * (2 * L - 6);
+    if (Math.abs(x) < 2.5 || poles.some((p) => Math.abs(p - x) < 1.1)) continue;
+    front.push({ x, y: 1.7575 - .45 * .65, z: -W - 1.42, yaw: (r() - .5) * .4, seated: true, team: westEast(x), scale: 1, cast: [['child', 1]] });
+  }
+  for (const s of [-1, 1]) {
+    ends.push(...crowdRow(r, { x0: -L - 2.4, z0: s * 6, x1: -L - 2.4, z1: s * (W - 2), yaw: Math.PI / 2, spacing: spacing * .9, gap: 1 - keep, team: 0 }));
+    if (!low && !handheld) ends.push(...crowdRow(r, { x0: -L - 3.1, z0: s * 6.5, x1: -L - 3.1, z1: s * (W - 3), yaw: Math.PI / 2, spacing, gap: 1 - keep, team: 0 }));
+  }
+  const crowd = createCrowd({ stands, front, east, ends }, { palette: CROWD_PALETTES.greek, teams, low, seed: 77, name: 'Crowd' });
+  group.add(crowd.group);
+  return crowd;
 }

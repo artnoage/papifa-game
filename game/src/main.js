@@ -3,6 +3,8 @@ import { createRenderer } from './render.js';
 import { createInput } from './input.js';
 import { createMatchGuide, defaultControlDevice } from './control-guide.js';
 import { createMatchHud } from './match-hud.js';
+import { createSetpieceHud, setpieceBanner } from './setpiece-hud.js';
+import { arcadeLabels } from './arcade-controls.js';
 import { createPrayerHud } from './prayer-hud.js';
 import { createPrayerApparition } from './prayer-apparition.js';
 import { createCameoOverlay } from './cameo.js';
@@ -10,7 +12,7 @@ import { createTouchControls } from './touch.js';
 import { resolveLevel, teamsForKit } from './config.js';
 import { readPreference, savePreference } from './preferences.js';
 import { initAudio, narrationVolume, playEvents, setNarrationVolume } from './audio.js';
-import { createMatchNarration, narrationLang, setNarrationLang } from './narration.js';
+import { createMatchNarration, narrationLang, setNarrationLang, uiLanguageForNarration } from './narration.js';
 import { showResults } from './results.js';
 import { FIELDS } from './fields.js';
 import { MATCH } from './config.js';
@@ -19,7 +21,8 @@ import { createTutorialUi } from './tutorial-ui.js';
 
 const $ = (id) => document.getElementById(id);
 
-export function startGame({ size = 5, field = 'courtyard', devices = [defaultControlDevice()], online = null, kit, level, tutorial = false } = {}, buildVenue) {
+export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', devices = [defaultControlDevice()], online = null, kit, level, tutorial = false } = {}, buildVenue) {
+  gameplay = gameplay === 'arcade' && !tutorial ? 'arcade' : 'sim';   // the tutorial teaches Simulation
   const params = new URLSearchParams(location.search);
   const netDebug = params.getAll('net').some(v => v.split(',').includes('debug'));
   // ?cameo=always shows the goal/catch cameo on every trigger instead of 1 in 5 (for trying it out).
@@ -46,7 +49,7 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
     $('match-shell').style.setProperty('--team-' + i, '#' + team.ring.toString(16).padStart(6, '0'));
   });
   const newMatch = level => {
-    const m = createMatch(undefined, { level, size, field, humans: online ? [true, true] : devices.map(Boolean) });
+    const m = createMatch(undefined, { level, size, field, gameplay, humans: online ? [true, true] : devices.map(Boolean) });
     applyPrayerSwitch(m);
     return m;
   };
@@ -61,6 +64,7 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
     indicatorTeams: online ? [!guest, guest] : [true, true],
   });
   const hud = createMatchHud($('match-shell'));
+  const setpieceHud = createSetpieceHud($('match-shell'), teams.map(team => team.name));
   const prayerHud = createPrayerHud($('match-shell'), localDevices);
   const prayerApparition = createPrayerApparition($('match-shell'));
   const cameo = createCameoOverlay($('match-shell'), { isGuest: guest });
@@ -71,17 +75,17 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
     isLocal2P: !online && devices.filter(Boolean).length >= 2,
   });
   const hasDevice = type => devices.some(device => device?.type === type);
-  const touch = hasDevice('touch') ? createTouchControls($('touch-controls')) : null;
+  const touch = hasDevice('touch') ? createTouchControls($('touch-controls'), { gameplay }) : null;
   const help = $('move-help');
   const pauseMenu = $('pause-menu'), pauseButton = $('pause-button');
   const results = $('results-card');
-  const liveMatch = () => match.phase === 'play' && !pauseMenu.open && !help.open && !view.opening() && !view.replaying() ? match : null;
+  const liveMatch = () => (match.phase === 'play' || match.phase === 'setpiece') && !pauseMenu.open && !help.open && !view.opening() && !view.replaying() ? match : null;
   const owners = localDevices.flatMap((device, team) => device ? [{
-    device, team, control: createInput(device, { touch, pitchTarget: view.pitchTarget, liveMatch, team }),
+    device, team, control: createInput(device, { touch, pitchTarget: view.pitchTarget, liveMatch, team, gameplay }),
   }] : []);
   const keyboardOwner = owners.find(({ device }) => device.type === 'keyboard');
   if (keyboardOwner) view.pitchTarget.setColor(teams[keyboardOwner.team].ring);
-  const updateControlHint = createMatchGuide(owners);
+  const updateControlHint = createMatchGuide(owners, gameplay);
   // Gamepad tutorial: scripted demos, then the player's turn, one control at a time (clock frozen, no cameos or narration).
   $('match-shell').classList.toggle('tutorial', !!tutorial);
   $('quit-tutorial').hidden = !tutorial;
@@ -234,13 +238,14 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
   }
 
   function clashBannerText() {
-    const pref = narrationLang();
-    const lang = pref === 'el' || pref === 'en' ? pref
-      : (navigator.language || '').toLowerCase().startsWith('el') ? 'el' : 'en';
+    const lang = uiLanguageForNarration(narrationLang());
     return lang === 'el' ? 'Ο καθένας είναι το αγαπημένο παιδί του Θεού!' : "Everyone is God's favorite child";
   }
 
-  function banner(text, secs = 1.6, team, clash = false) {
+  let bannerQueue = [];
+  function banner(text, secs = 1.6, team, clash = false, queue = false) {
+    if (queue && bannerT > 0 && $('banner').textContent) { bannerQueue.push([text, secs, team]); return; }
+    if (!queue) bannerQueue = [];
     const message = $('banner');
     message.textContent = text;
     message.classList.toggle('clash-banner', Boolean(clash));
@@ -273,7 +278,7 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
     view.recordPrayerEvents(match, events);
     prayerApparition.recordEvents(match, events);
     for (const e of events) {
-      if (online?.role === 'host' && (['goal', 'kickoff', 'fulltime', 'prayer', 'clash', 'maryBlock'].includes(e.type) || (e.type === 'kick' && e.jesus))) {
+      if (online?.role === 'host' && (['goal', 'kickoff', 'fulltime', 'prayer', 'clash', 'maryBlock', 'foul', 'setpiece'].includes(e.type) || (e.type === 'kick' && e.jesus))) {
         online.hostSnapshot(match, 'live', true);
       }
       online?.hostEvent(e);
@@ -286,6 +291,8 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
       }
       if (e.type === 'fulltime') showFullTime();
       if (e.type === 'parry') banner('Saved!', 0.8);
+      const call = setpieceBanner(e, teams.map(team => team.name));
+      if (call) banner(call.text, call.secs, call.team, false, call.queue);
       if (e.type === 'replay' && view.startReplay(e.from, e.to)) { banner('', 0); $('replay').hidden = false; }
       if (e.type === 'replayEnd') view.skipReplay();
     }
@@ -388,12 +395,12 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
       goalAt = null;
     }
     if (view.replaying()) {
-      if (inputs.some(input => input.passPressed || input.shootReleased)) view.skipReplay();
+      if (inputs.some(input => input.passPressed || input.arcadeA || input.shootReleased)) view.skipReplay();
       clearActions();
       acc = 0;
       if (!view.replaying()) $('replay').hidden = true;
     } else if (!paused) {
-      if (match.phase === 'over' && (online ? [inputs[0]] : inputs).some(input => input.passPressed || input.shootReleased)) {
+      if (match.phase === 'over' && (online ? [inputs[0]] : inputs).some(input => input.passPressed || input.arcadeA || input.shootReleased)) {
         rematch();
         requestAnimationFrame(frame);
         return;
@@ -454,15 +461,21 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
     view.setControlArrows([0, 1].map(t => controlArrow(inputs?.[t], match.humans?.[t])));
     view.render(match, paused ? 0 : dt);
     if (!view.replaying()) $('replay').hidden = true;
-    if (touch) {
+    if (touch && gameplay === 'arcade') {
+      const labels = arcadeLabels(match, owners[0].team);
+      if (view.replaying()) labels.a = 'Skip';
+      else if (match.phase === 'over' && !guest) labels.a = 'Restart';
+      touch.setArcadeLabels(labels);
+    } else if (touch) {
       let label = 'Pass';
       if (view.replaying()) label = 'Skip';
       else if (match.phase === 'over' && !guest) label = 'Restart';
       else if (match.phase === 'play' && match.ball.owner !== match.humans[owners[0].team]) label = 'Tackle';
       touch.setPassLabel(label);
-      touch.updatePrayer(match.prayers?.[owners[0].team], match.prayersEnabled && match.phase === 'play' && !view.replaying());
     }
+    touch?.updatePrayer(match.prayers?.[owners[0].team], match.prayersEnabled && match.phase === 'play' && !view.replaying());
     updateScoreboard();
+    setpieceHud.update(match, inputs, { hidden: view.opening() || view.replaying() });
     prayerHud.update(match, { hidden: view.opening() || view.replaying(), lang: narrationLang() });
     const displayT = view.replaying() ? view.replayTime() : match.t;
     prayerApparition.update(displayT, { hidden: view.opening() || match.phase === 'over', lang: narrationLang() });
@@ -473,6 +486,7 @@ export function startGame({ size = 5, field = 'courtyard', devices = [defaultCon
     if (!paused && bannerT > 0) {
       bannerT -= dt;
       if (bannerT <= 0) { $('banner').textContent = ''; $('banner').classList.remove('clash-banner'); }
+      if (bannerT <= 0 && bannerQueue.length) banner(...bannerQueue.shift(), false, true);
     }
   }
   if (guest) banner('Waiting for host', Infinity);

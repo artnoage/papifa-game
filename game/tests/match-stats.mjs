@@ -41,7 +41,7 @@ assert.equal(m.stats[0].completed, 2, 'a knock-on is never a pass');
 kickoff(m, 0);
 assert.equal(m.stats[0].passes, 4, 'kick-off preserves earlier match stats');
 const carrier = m.ball.owner;
-opponent.pos = { ...carrier.pos };
+opponent.pos = { x: carrier.pos.x, z: carrier.pos.z + 0.8 };
 m.rand = () => 0;
 tackle(m, opponent);
 assert.equal(m.stats[1].tackles, 1);

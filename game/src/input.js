@@ -10,8 +10,11 @@ const PRAYER_STICK_CONE = Math.PI / 6;
 export const AUTOPILOT_MS = 2000;
 
 // Produces a per-frame input object in world space (x along the pitch, z toward the camera).
-export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget, liveMatch, team = 0 } = {}) {
+// gameplay 'arcade': four buttons A-D (keys Space / F / E / Shift, pad A / B / X / RT or RB); the sim turns
+// A and C into pass, switch, lob or slide by possession (arcade-controls.js). Prayers are the same in both.
+export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget, liveMatch, team = 0, gameplay = 'sim' } = {}) {
   const keyboard = device.type === 'keyboard';
+  const arcade = gameplay === 'arcade';
   const touchControls = device.type === 'touch' ? touch : null;
   const readPad = () => device.type === 'gamepad' ? navigator.getGamepads?.()[device.index] : null;
   const btn = (pad, i) => Boolean(pad?.buttons?.[i]?.pressed || (pad?.buttons?.[i]?.value ?? 0) > 0.5);
@@ -61,6 +64,8 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
     input.prayerMary = false;
     input.prayerGeorge = false;
     input.prayerPhanourios = false;
+    input.arcadeA = false;
+    input.arcadeC = false;
   }
   clearActions();
 
@@ -71,8 +76,12 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
     if (e.code === 'Digit2' || e.code === 'Numpad2') input.prayerMary = true;
     if (e.code === 'Digit3' || e.code === 'Numpad3') input.prayerGeorge = true;
     if (e.code === 'Digit4' || e.code === 'Numpad4') input.prayerPhanourios = true;
-    if (sprintKeys.includes(e.code) && !held(sprintKeys)) keyboardGestures.sprintTap();
-    if (e.code === 'Space') {
+    if (!arcade && sprintKeys.includes(e.code) && !held(sprintKeys)) keyboardGestures.sprintTap();
+    if (arcade) {
+      // Arcade keys: A Space, C E (B = F and D = Shift are read in poll). No Q, C or double-tap knock-on.
+      if (e.code === 'Space') input.arcadeA = true;
+      else if (e.code === 'KeyE') input.arcadeC = true;
+    } else if (e.code === 'Space') {
       input.passPressed = true;
     } else if (e.code === 'KeyE') {
       input.throughPressed = true;
@@ -105,10 +114,10 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
     if (!down.has(e.code)) return;
     down.delete(e.code);
     released.add(e.code);
-    if (e.code === 'KeyQ') {
+    if (!arcade && e.code === 'KeyQ') {
       if (!keyboardQAttacking) keyboardGestures.endSwitch();
       keyboardQAttacking = false;
-    } else if (e.code === 'KeyC') {
+    } else if (!arcade && e.code === 'KeyC') {
       if (keyboardChipActive) {
         if (hasBall() !== false) input.chipReleased = true;
         keyboardChipActive = false;
@@ -192,68 +201,79 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
       const edge = (i) => b(i) && !padPrev[i];
       const fall = (i) => !b(i) && Boolean(padPrev[i]);
 
-      // RT (7): sprint + double-tap knock-on (RB no longer sprints).
-      const sprint = b(7);
-      if (edge(7)) padGestures.sprintTap();
-      input.sprint ||= sprint;
+      if (arcade) {
+        // Arcade pad: A pass / switch, B shoot / tackle (hold), X lob / slide, RT or RB sprint; tap LB still switches.
+        input.sprint ||= b(7) || b(5);
+        if (edge(0)) input.arcadeA = true;
+        if (edge(1)) input.shootPressed = true;
+        input.shootHeld ||= b(1);
+        if (fall(1)) input.shootReleased = true;
+        if (edge(2)) input.arcadeC = true;
+        if (fall(4)) input.switchPressed = true;
+      } else {
+        // RT (7): sprint + double-tap knock-on (RB no longer sprints).
+        const sprint = b(7);
+        if (edge(7)) padGestures.sprintTap();
+        input.sprint ||= sprint;
 
-      // LB (4): modifier for LB+A (one-two) and LB+B (chip), or tap LB to switch priest when defending.
-      if (edge(4)) padLbUsed = false;
-      const lbHeld = b(4);
+        // LB (4): modifier for LB+A (one-two) and LB+B (chip), or tap LB to switch priest when defending.
+        if (edge(4)) padLbUsed = false;
+        const lbHeld = b(4);
 
-      // A (0): pass / standing tackle (RT+A slides), or LB+A one-two.
-      if (edge(0)) {
-        if (lbHeld) {
+        // A (0): pass / standing tackle (RT+A slides), or LB+A one-two.
+        if (edge(0)) {
+          if (lbHeld) {
+            padLbUsed = true;
+            input.oneTwoPressed = true;
+          } else {
+            input.passPressed = true;
+          }
+        }
+
+        // Y (3): through ball.
+        if (edge(3)) input.throughPressed = true;
+
+        // B (1): shoot (sprinting no longer turns B into a chip); LB+B chips.
+        if (b(1) && lbHeld) {
           padLbUsed = true;
-          input.oneTwoPressed = true;
-        } else {
-          input.passPressed = true;
+          padChipActive = true;
         }
-      }
-
-      // Y (3): through ball.
-      if (edge(3)) input.throughPressed = true;
-
-      // B (1): shoot (sprinting no longer turns B into a chip); LB+B chips.
-      if (b(1) && lbHeld) {
-        padLbUsed = true;
-        padChipActive = true;
-      }
-      if (edge(1)) input.shootPressed = true;
-      input.shootHeld ||= b(1);
-      if (fall(1)) {
-        if (padChipActive || lbHeld) {
-          if (hasBall() !== false) input.chipReleased = true;
-          padChipActive = false;
-          if (lbHeld) padLbUsed = true;
-        } else {
-          input.shootReleased = true;
+        if (edge(1)) input.shootPressed = true;
+        input.shootHeld ||= b(1);
+        if (fall(1)) {
+          if (padChipActive || lbHeld) {
+            if (hasBall() !== false) input.chipReleased = true;
+            padChipActive = false;
+            if (lbHeld) padLbUsed = true;
+          } else {
+            input.shootReleased = true;
+          }
         }
-      }
 
-      // X (2): dedicated slide tackle while defending.
-      if (edge(2) && !b(1) && hasBall() !== true) {
-        input.chipReleased = true;
-      }
-
-      // LB release: if LB wasn't used as a chord with A or B, switch priest (pointing with right stick if active).
-      if (fall(4)) {
-        if (!padLbUsed) {
-          input.switchPressed = true;
+        // X (2): dedicated slide tackle while defending.
+        if (edge(2) && !b(1) && hasBall() !== true) {
+          input.chipReleased = true;
         }
-        padLbUsed = false;
-      }
 
-      // RB (5): hold for teammate press.
-      const nowMs = performance.now();
-      if (edge(5)) {
-        input.pressPressed = true;
-        padRbNextPressAt = nowMs + RB_PRESS_REPEAT_MS;
-      } else if (b(5) && nowMs >= padRbNextPressAt) {
-        input.pressPressed = true;
-        padRbNextPressAt = nowMs + RB_PRESS_REPEAT_MS;
-      } else if (!b(5)) {
-        padRbNextPressAt = Infinity;
+        // LB release: if LB wasn't used as a chord with A or B, switch priest (pointing with right stick if active).
+        if (fall(4)) {
+          if (!padLbUsed) {
+            input.switchPressed = true;
+          }
+          padLbUsed = false;
+        }
+
+        // RB (5): hold for teammate press.
+        const nowMs = performance.now();
+        if (edge(5)) {
+          input.pressPressed = true;
+          padRbNextPressAt = nowMs + RB_PRESS_REPEAT_MS;
+        } else if (b(5) && nowMs >= padRbNextPressAt) {
+          input.pressPressed = true;
+          padRbNextPressAt = nowMs + RB_PRESS_REPEAT_MS;
+        } else if (!b(5)) {
+          padRbNextPressAt = Infinity;
+        }
       }
 
       // LT (6): autopilot while held, for at most AUTOPILOT_MS per press.

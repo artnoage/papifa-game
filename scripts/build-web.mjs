@@ -33,6 +33,7 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_REPO = resolve(dirname(SCRIPT_PATH), '..');
 
 export const THREE_VERSION = '0.170.0';
+export const NARRATION_ASSET_LANGS = ['en', 'el', 'el-church', 'el-street'];
 export const VENDOR_FILES = [
   {
     rel: 'three.module.js',
@@ -537,7 +538,7 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
         (name) => name.endsWith('.glb') || name.endsWith('.webp'),
       );
     }
-    for (const lang of ['en', 'el']) {
+    for (const lang of NARRATION_ASSET_LANGS) {
       copyMatchingFlat(
         join(gameDir, 'assets', 'narration', lang),
         join(appDir, 'assets', 'narration', lang),

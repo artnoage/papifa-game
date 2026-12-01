@@ -426,7 +426,7 @@ function orchard(group, material, pitch, low) {
   return trees;
 }
 
-function terracePlace(section, row, along) {
+export function terracePlace(section, row, along) {
   const cos = Math.cos(section.yaw), sin = Math.sin(section.yaw), back = row * 1.03;
   return { x: section.x + along * cos - back * sin, z: section.z - along * sin - back * cos, y: .83 + row * .46 };
 }
@@ -439,32 +439,6 @@ function terraces(batch, terraceSections) {
       batch.box(x, y - .06, z, section.length + .07, .12, 1.12, 0xdfceb3, section.yaw);
     }
   }
-}
-
-function spectator(kind) {
-  const b = new GeometryBatch(), monk = kind === 0, nun = kind === 1;
-  const cloth = monk ? 0x504943 : nun ? 0x424a53 : 0xad806a, skin = monk ? 0xb88d70 : nun ? 0xd5aa84 : 0xc79a7e;
-  // Small silhouettes at the terrace: habits, veils and everyday woven clothes.
-  if (monk || nun) b.cylinder(0, .48, 0, .21, .30, .90, cloth, 8);
-  else {
-    for (const leg of [-.095, .095]) b.cylinder(leg, .29, 0, .088, .075, .56, 0x655f57, 6);
-    b.cylinder(0, .73, 0, .18, .235, .46, cloth, 8);
-  }
-  b.cylinder(0, 1.02, 0, .23, .20, .34, monk ? 0x514a43 : nun ? 0x525961 : 0x829da6, 8);
-  b.add(new THREE.SphereGeometry(.145, 7, 4).scale(.89, 1.15, .85), skin, 0, 1.37, 0);
-  if (monk) {
-    b.cylinder(0, 1.49, -.01, .132, .14, .13, 0x403c37, 9);
-    b.add(new THREE.IcosahedronGeometry(.095).scale(1, 1.18, .50), 0x665b4c, 0, 1.292, .08);
-  } else if (nun) {
-    b.add(new THREE.SphereGeometry(.155, 7, 4).scale(1, 1.05, .85), 0xddd5bd, 0, 1.405, -.028);
-    b.add(new THREE.IcosahedronGeometry(.105), skin, 0, 1.36, .075);
-    b.cylinder(0, 1.23, -.085, .135, .205, .31, 0x41494d, 9);
-  } else b.add(new THREE.SphereGeometry(.14, 7, 3).scale(1, .64, .93), 0x66503c, 0, 1.466, -.02);
-  for (const side of [-1, 1]) {
-    b.add(new THREE.CylinderGeometry(.071, .060, .44, 7).rotateZ(side * .15), cloth, side * .23, .99, .015);
-    b.add(new THREE.OctahedronGeometry(.072), skin, side * .265, .785, .046);
-  }
-  return b.finish();
 }
 
 function flags(group, pitch, low) {
@@ -517,13 +491,25 @@ function flags(group, pitch, low) {
   return poles;
 }
 
-export function addBuildings(group, pitch, low, detail = false) {
-  const L = pitch.length / 2, W = pitch.width / 2, gap = pitch.goalWidth / 2;
-  const terraceSections = [
+// The three stepped stands: two along the far touchline and one behind the east goal.
+export function terraceSections(pitch) {
+  const L = pitch.length / 2, W = pitch.width / 2;
+  return [
     { x: -L / 2 - .3, z: -W - 2.9, length: L - .5, yaw: 0 },
     { x: L / 2 + .3, z: -W - 2.9, length: L - .5, yaw: 0 },
     { x: L + 4.55, z: W / 3, length: W + 1, yaw: -Math.PI / 2 },
   ];
+}
+
+// Team banner poles along the far wall (x positions), so seated children on the wall avoid them.
+export function bannerXs(pitch, low) {
+  const farCount = low ? 7 : 11;
+  return Array.from({ length: farCount }, (_, i) => (pitch.length - 4) * (i / (farCount - 1) - .5));
+}
+
+export function addBuildings(group, pitch, low, detail = false) {
+  const L = pitch.length / 2, W = pitch.width / 2, gap = pitch.goalWidth / 2;
+  const sections = terraceSections(pitch);
   // World-projected detail: masonry on the arcades and stands, weathered plaster on the church,
   // a soft grain on trees and people. Phones and the low tier keep one plain material.
   const plain = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -538,7 +524,7 @@ export function addBuildings(group, pitch, low, detail = false) {
   enclosure(group, look.walls, pitch, low);
   group.add(church(look.church, pitch));
   const masonry = flags(group, pitch, low);
-  terraces(masonry, terraceSections);
+  terraces(masonry, sections);
   // The low stone kickboard meets the touchlines and leaves both goal mouths open.
   for (const s of [-1, 1]) {
     masonry.box(0, .15, s * (W + .31), L * 2 + .40, .30, .20, 0xc0af91);
@@ -571,27 +557,5 @@ export function addBuildings(group, pitch, low, detail = false) {
   }
   group.add(instanced(cypressGeometry(), material, trees, 'Cypresses'));
   const olives = orchard(group, material, pitch, low);
-  const crowd = [[], [], []];
-  const rows = low ? 2 : 3;
-  for (const section of terraceSections) {
-    for (let row = 0; row < rows; row++) {
-      const count = Math.ceil(section.length / (low ? 2.15 : 1.55));
-      for (let i = 0; i < count; i++) {
-        if (random() < (low ? .08 : .12)) continue;
-        const along = (i + .5 + (random() - .5) * .37) * section.length / count - section.length / 2;
-        const spot = terracePlace(section, row, along), scale = .98 + random() * .20, kind = Math.floor(random() * 3);
-        crowd[kind].push({
-          ...spot,
-          z: spot.z + (random() - .5) * .20,
-          yaw: section.yaw + (random() - .5) * .72,
-          sx: scale,
-          sy: scale * (.94 + random() * .12),
-          sz: scale,
-          light: .87 + random() * .13,
-        });
-      }
-    }
-  }
-  crowd.forEach((places, i) => group.add(instanced(spectator(i), material, places, ['Monks', 'Nuns', 'Villagers'][i])));
   return trees.concat(olives);
 }

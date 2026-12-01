@@ -2,11 +2,12 @@
 // Unit & cross-platform (path.win32) dry-run tests for scripts/build-web.mjs and desktop/build.mjs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  NARRATION_ASSET_LANGS,
   THREE_VERSION,
   buildReleaseId,
   buildWeb,
@@ -181,6 +182,23 @@ const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// 8. Narration asset languages include all 4 sets (en, el, el-church, el-street) and stage build copies them all
+{
+  assert.deepEqual(NARRATION_ASSET_LANGS, ['en', 'el', 'el-church', 'el-street']);
+  const tmpStage = mkdtempSync(join(tmpdir(), 'papifa-stage-n2-'));
+  try {
+    const res = await buildWeb(parseArgs(['--worktree', '--stage', tmpStage, '--no-relay'], {}), { repo: repoDir, platform: 'linux' });
+    for (const lang of NARRATION_ASSET_LANGS) {
+      const dir = join(tmpStage, 'r', res.rel, 'assets', 'narration', lang);
+      assert.ok(existsSync(dir), `staged build must contain assets/narration/${lang}`);
+      const mp3s = readdirSync(dir).filter((f) => f.endsWith('.mp3'));
+      assert.equal(mp3s.length, 94, `staged assets/narration/${lang} must contain 94 MP3s`);
+    }
+  } finally {
+    rmSync(tmpStage, { recursive: true, force: true });
   }
 }
 

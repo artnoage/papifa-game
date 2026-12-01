@@ -14,10 +14,22 @@ export const FIELDS = {
   },
 };
 
-export function matchSetup(params) {
+export const GAMEPLAYS = ['arcade', 'sim'];
+
+// Arcade or Simulation: the URL wins, then the saved choice; a phone or tablet starts in Arcade (four buttons).
+export function resolveGameplay(param, saved, touchOnly) {
+  for (const v of [param, saved]) {
+    const g = v?.trim().toLowerCase();
+    if (GAMEPLAYS.includes(g)) return g;
+  }
+  return touchOnly ? 'arcade' : 'sim';
+}
+
+export function matchSetup(params, { savedGameplay = null, touchOnly = false } = {}) {
   const field = params.get('field')?.trim().toLowerCase();
   return {
     size: params.get('size') === '3' ? 3 : 5,
     field: Object.hasOwn(FIELDS, field) ? field : 'courtyard',
+    gameplay: resolveGameplay(params.get('gameplay'), savedGameplay, touchOnly),
   };
 }

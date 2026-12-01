@@ -1,7 +1,7 @@
 // Compact binary packer/unpacker for invite & reply codes (manual WebRTC signalling + silent relay pairing).
 // Strips a DataChannel-only SDP to the minimum fields needed for ICE + DTLS + SCTP,
 // carries a 96-bit random sessionId and 96-bit random token (confirmed by the reply),
-// packs match setup into 1 byte, protects the payload with a version prefix and IEEE CRC-32,
+// packs match setup into 1 byte (size, field, kit, level, gameplay), protects the payload with a version prefix and IEEE CRC-32,
 // and reconstructs a valid WebRTC SDP on the receiving side (~150-240 URL-safe characters).
 
 const VERSION = 1;
@@ -210,7 +210,9 @@ function packSetupByte(setup) {
   if (fieldIdx === -1 || levelIdx === -1) {
     throw new Error('Invalid match setup for invite code.');
   }
-  return (sizeBit & 1) | ((fieldIdx & 3) << 1) | ((kitBit & 1) << 3) | ((levelIdx & 7) << 4);
+  // Bit 7 was always 0 before Arcade existed, so older invites read back as Simulation.
+  const arcadeBit = setup?.gameplay === 'arcade' ? 1 : 0;
+  return (sizeBit & 1) | ((fieldIdx & 3) << 1) | ((kitBit & 1) << 3) | ((levelIdx & 7) << 4) | (arcadeBit << 7);
 }
 
 function unpackSetupByte(byte) {
@@ -218,8 +220,9 @@ function unpackSetupByte(byte) {
   const fieldIdx = (byte >>> 1) & 3;
   const kit = ((byte >>> 3) & 1) ? 'blue' : 'gold';
   const levelIdx = (byte >>> 4) & 7;
+  const gameplay = (byte >>> 7) & 1 ? 'arcade' : 'sim';
   if (fieldIdx >= FIELDS.length || levelIdx >= LEVELS.length) return null;
-  return { size, field: FIELDS[fieldIdx], kit, level: LEVELS[levelIdx] };
+  return { size, field: FIELDS[fieldIdx], kit, level: LEVELS[levelIdx], gameplay };
 }
 
 function packInternal(kind, { sdp, sessionId, token, setup }) {

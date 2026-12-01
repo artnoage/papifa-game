@@ -131,19 +131,56 @@ function kick(power = 0.6, volume = 1) {
   n.start(t);
 }
 
-// Referee whistle: two-tone trill. `blasts` short blasts (3 = full time).
-function whistle(blasts = 1) {
+// Referee pea-whistle: dual resonant carriers + fast pea trill + crisp air-jet attack.
+// `blasts` = count (3 = full time); `style` = 'normal' | 'foul' | 'penalty'.
+function whistle(blasts = 1, style = 'normal') {
+  const isPenalty = style === 'penalty';
+  const isFoul = style === 'foul';
+  const baseFreq = isPenalty ? 3050 : (isFoul ? 2980 : 2880);
+  const peaHz = isPenalty ? 40 : (isFoul ? 37 : 33);
+  const peak = isPenalty ? 0.22 : (isFoul ? 0.20 : 0.18);
+  let offset = 0;
   for (let i = 0; i < blasts; i++) {
-    const t = ctx.currentTime + i * 0.38, len = blasts > 1 && i === blasts - 1 ? 0.7 : 0.28;
-    const o = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain();
-    o.type = 'square'; o.frequency.value = 2900;
-    lfo.frequency.value = 32; lg.gain.value = 140; lfo.connect(lg); lg.connect(o.frequency);
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2900; f.Q.value = 6; o.connect(f);
+    const len = isPenalty
+      ? (i === 0 ? 0.17 : 0.48)
+      : (isFoul ? 0.36 : (blasts > 1 && i === blasts - 1 ? 0.7 : 0.28));
+    const t = ctx.currentTime + offset;
+    offset += len + (isPenalty ? 0.09 : 0.11);
+
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+    const lfo = ctx.createOscillator(), lg1 = ctx.createGain(), lg2 = ctx.createGain();
+    o1.type = 'triangle'; o1.frequency.setValueAtTime(baseFreq * 0.96, t);
+    o1.frequency.linearRampToValueAtTime(baseFreq, t + 0.025);
+    o2.type = 'sine'; o2.frequency.setValueAtTime(baseFreq * 1.075, t);
+    o2.frequency.linearRampToValueAtTime(baseFreq * 1.11, t + 0.025);
+    lfo.frequency.value = peaHz;
+    lg1.gain.value = 155; lg2.gain.value = 175;
+    lfo.connect(lg1); lg1.connect(o1.frequency);
+    lfo.connect(lg2); lg2.connect(o2.frequency);
+
+    const mix = ctx.createGain();
+    mix.gain.value = 1.0;
+    const o2g = ctx.createGain(); o2g.gain.value = 0.45;
+    o1.connect(mix); o2.connect(o2g); o2g.connect(mix);
+
+    // Subtle pea-whistle breath rush for realistic brass/plastic whistle attack
+    const air = noise(len + 0.02);
+    const af = ctx.createBiquadFilter(); af.type = 'bandpass'; af.frequency.value = baseFreq * 1.05; af.Q.value = 2.4;
+    const ag = ctx.createGain(); ag.gain.value = 0.22;
+    air.connect(af); af.connect(ag); ag.connect(mix);
+
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = baseFreq * 1.02; f.Q.value = 4.2;
+    mix.connect(f);
+
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.02);
-    g.gain.setValueAtTime(0.18, t + len - 0.04); g.gain.linearRampToValueAtTime(0, t + len);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.015);
+    g.gain.setValueAtTime(peak, t + Math.max(0.02, len - 0.035));
+    g.gain.linearRampToValueAtTime(0, t + len);
     f.connect(g); g.connect(sfxBus);
-    o.start(t); lfo.start(t); o.stop(t + len); lfo.stop(t + len);
+
+    o1.start(t); o2.start(t); lfo.start(t); air.start(t);
+    o1.stop(t + len + 0.01); o2.stop(t + len + 0.01); lfo.stop(t + len + 0.01); air.stop(t + len + 0.01);
   }
 }
 
@@ -184,6 +221,12 @@ export function playEvents(events) {
     else if (e.type === 'goal') { crowd(1, 3); whistle(1); if (e.jesus) chime([523.25, 659.25, 783.99, 1046.5], 0.14, 1.1, 0.045); }
     else if (e.type === 'kickoff') whistle(1);
     else if (e.type === 'fulltime') whistle(3);
+    else if (e.type === 'foul') {
+      whistle(e.penalty ? 2 : 1, e.penalty ? 'penalty' : 'foul');
+      crowd(e.penalty ? 0.55 : 0.22, e.penalty ? 1.8 : 1.0);
+    } else if (e.type === 'penaltyResult') {
+      if (!e.scored) crowd(0.65, 1.8);
+    }
     else if (e.type === 'prayer') {
       if (e.kind === 'jesus') chime([440, 554.37, 659.25, 880], 0.15, 0.95, 0.055, 'triangle');
       else if (e.kind === 'george') chime([392, 523.25, 659.25, 783.99, 1046.5], 0.14, 0.85, 0.045, 'sawtooth');

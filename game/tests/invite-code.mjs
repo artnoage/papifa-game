@@ -48,7 +48,7 @@ const SAMPLE_ANSWER = [
 
 // 1. Invite & reply round-trip, candidate ordering (srflx IPv4 first), and compact length (< 300 chars).
 {
-  const setup = { size: 5, field: 'meteora', kit: 'blue', level: 'veryHard' };
+  const setup = { size: 5, field: 'meteora', kit: 'blue', level: 'veryHard', gameplay: 'arcade' };
   const packed = packInvite({ sdp: SAMPLE_OFFER, setup });
   assert.ok(packed.code.startsWith('P1I-'), 'invite starts with P1I-');
   assert.ok(packed.code.length < 300, `invite stays compact (${packed.code.length} chars)`);
@@ -102,14 +102,26 @@ for (const size of [3, 5]) {
   for (const field of ['courtyard', 'meteora', 'winter']) {
     for (const kit of ['gold', 'blue']) {
       for (const level of ['veryEasy', 'easy', 'normal', 'hard', 'veryHard']) {
-        const setup = { size, field, kit, level };
-        const { code } = packInvite({ sdp: SAMPLE_OFFER, setup });
-        const res = unpackCode(code, { expectedKind: 'invite' });
-        assert.equal(res.ok, true);
-        assert.deepEqual(res.setup, setup);
+        for (const gameplay of ['arcade', 'sim']) {
+          const setup = { size, field, kit, level, gameplay };
+          const { code } = packInvite({ sdp: SAMPLE_OFFER, setup });
+          const res = unpackCode(code, { expectedKind: 'invite' });
+          assert.equal(res.ok, true);
+          assert.deepEqual(res.setup, setup);
+        }
       }
     }
   }
+}
+
+// 2b. A setup without a gameplay (an invite from before Arcade) reads back as Simulation, same code as before.
+{
+  const old = { size: 5, field: 'winter', kit: 'gold', level: 'hard' };
+  const fixed = { sessionId: 'ab'.repeat(12), token: 'cd'.repeat(12) };
+  const before = packInvite({ sdp: SAMPLE_OFFER, setup: old, ...fixed }).code;
+  assert.equal(packInvite({ sdp: SAMPLE_OFFER, setup: { ...old, gameplay: 'sim' }, ...fixed }).code, before);
+  assert.deepEqual(unpackCode(before, { expectedKind: 'invite' }).setup, { ...old, gameplay: 'sim' });
+  assert.notEqual(packInvite({ sdp: SAMPLE_OFFER, setup: { ...old, gameplay: 'arcade' }, ...fixed }).code, before);
 }
 
 // 3. Corruption, truncation, version mismatch, kind mismatch, and session/token mismatch detection.
@@ -177,4 +189,4 @@ for (const size of [3, 5]) {
   assert.equal(decideDirectTimeout({ hasRelayFallback: false, elapsedMs: 2000, directAlive: false, fallbackStarted: false, iceFailed: true }), 'fail');
 }
 
-console.log('invite-code tests passed (round-trip, <300 chars, setups, CRC-32 corruption, mismatch, fallback timing).');
+console.log('invite-code tests passed (round-trip, <300 chars, setups incl. gameplay, CRC-32 corruption, mismatch, fallback timing).');

@@ -65,11 +65,18 @@ for (let frame = 0; frame < 300; frame++) {
     host.hostEvent({ type: 'prayer', team: 0, kind: 'other' });
     host.hostEvent({ type: 'clash', attacker: 0, defender: 0, x: 0, y: 1, z: 0 });
   }
+  if (frame === 230) host.hostEvent({ type: 'foul', team: 0, victim: sim.players[8], pos: { x: -30, z: 2 }, penalty: true });
+  if (frame === 232) host.hostEvent({ type: 'setpiece', kind: 'penalty', team: 1 });
+  if (frame === 234) host.hostEvent({ type: 'setpiece', kind: 'corner', team: 1 });   // unknown set piece: dropped
+  if (frame === 240) host.hostEvent({ type: 'penaltyResult', team: 1, scored: false });
   if (frame === 250) host.hostEvent({ type: 'replayEnd' });
   host.hostSnapshot(sim, 'live');
 }
 assert.equal(sawPass, 1, 'one display-frame input edge survives the send interval and fires once');
-assert.deepEqual(seen, ['goal', 'replay', 'prayer', 'clash', 'maryBlock', 'replayEnd']);
+assert.deepEqual(seen, ['goal', 'replay', 'prayer', 'clash', 'maryBlock', 'foul', 'setpiece', 'penaltyResult', 'replayEnd']);
+// Fouls and set pieces reach the guest without the host's object references (victim, pos).
+assert.deepEqual(seenEvents.filter(e => ['foul', 'setpiece', 'penaltyResult'].includes(e.type)), [
+  { type: 'foul', team: 0, penalty: true }, { type: 'setpiece', team: 1, kind: 'penalty' }, { type: 'penaltyResult', team: 1, scored: false }]);
 assert.equal(seenEvents.find(e => e.type === 'goal')?.jesus, true);
 assert.deepEqual(seenEvents.find(e => e.type === 'prayer'), { type: 'prayer', team: 1, kind: 'mary', human: true });
 assert.deepEqual(seenEvents.find(e => e.type === 'clash'), { type: 'clash', attacker: 0, defender: 1, x: 18.5, y: 1.1, z: 0.4 });

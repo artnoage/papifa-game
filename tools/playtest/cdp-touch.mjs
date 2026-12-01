@@ -21,8 +21,14 @@ export async function runTouchPlaytest({ url, send, evaluate, shot }) {
   const screen = (width, height, mobile) => send('Emulation.setDeviceMetricsOverride', {
     width, height, mobile, deviceScaleFactor: 1, screenWidth: width, screenHeight: height,
   });
+  // This is the Simulation layout. Touch-only devices start in Arcade, which --arcade (cdp-arcade.mjs) covers.
+  const simulation = (location) => {
+    const u = new URL(location);
+    if (!u.searchParams.has('gameplay')) u.searchParams.set('gameplay', 'sim');
+    return u.href;
+  };
   async function load(location = url, claimDevice) {
-    const { result } = await send('Page.navigate', { url: location });
+    const { result } = await send('Page.navigate', { url: simulation(location) });
     if (!result.loaderId) await reloadPage(send, evaluate);
     await enterMatch(evaluate, send, claimDevice);
     for (let i = 0; i < 150; i++) {
@@ -63,7 +69,7 @@ export async function runTouchPlaytest({ url, send, evaluate, shot }) {
     stick: document.querySelector('.stick-thumb').style.transform,
   })`);
   async function positions() {
-    const targets = await evaluate(`Object.fromEntries([...document.querySelectorAll('[data-control]')].map(el => {
+    const targets = await evaluate(`Object.fromEntries([...document.querySelectorAll('[data-control]')].filter(el => el.getClientRects().length).map(el => {
       const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
       return [el.dataset.control, {x, y, w: b.width, h: b.height, visible: b.left >= 0 && b.top >= 0 &&
         b.right <= innerWidth && b.bottom <= innerHeight && el.contains(document.elementFromPoint(x, y))}];

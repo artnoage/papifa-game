@@ -21,10 +21,10 @@ const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (u) => 1 - (1 - u) ** 3;
 const easeInCubic = (u) => u * u * u;
 
+import { uiLanguageForNarration } from './narration.js';
+
 export function prayerBannerText(kind, langPref = 'en') {
-  const lang = langPref === 'el' || langPref === 'en'
-    ? langPref
-    : ((globalThis.navigator?.language || '').toLowerCase().startsWith('el') ? 'el' : 'en');
+  const lang = uiLanguageForNarration(langPref);
   if (kind === 'mary') {
     return lang === 'el' ? 'Η Παναγία είναι μαζί σου!' : 'Mother Mary is with you!';
   }

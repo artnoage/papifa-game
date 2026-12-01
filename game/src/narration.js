@@ -3,8 +3,17 @@
 import { readPreference, savePreference } from './preferences.js';
 import { getAudioContext, getNarrationBus, narrationVolume, onAudioChange, setNarrationDuck, soundEnabled, startAudio } from './audio.js';
 
-export const NARRATION_LANGS = ['el', 'en', 'off'];
-export const LANG_LABELS = { el: 'Ελληνικά', en: 'English', off: 'Off' };
+export const GREEK_COMMENTATORS = ['el', 'el-church', 'el-street'];
+export const NARRATION_AUDIO_LANGS = ['el', 'el-church', 'el-street', 'en'];
+export const NARRATION_LANGS = ['random', 'el', 'el-church', 'el-street', 'en', 'off'];
+export const LANG_LABELS = {
+  random: 'Τυχαίος (Random)',
+  el: 'Ελληνικά — Αθλητικός',
+  'el-church': 'Ελληνικά — Εκκλησιαστικός',
+  'el-street': 'Ελληνικά — Του δρόμου',
+  en: 'English',
+  off: 'Off',
+};
 
 // Priority order: clash > prayer_with_* (on choosing) > goal/fulltime > mary_block > save > shot/tackle > ambient.
 export const PRIORITY = {
@@ -12,7 +21,12 @@ export const PRIORITY = {
   prayer: 6,
   fulltime: 5,
   goal: 5,
+  penalty_awarded: 5,
+  penalty_scored: 5,
+  penalty_saved: 5,
+  foul: 4,
   mary_block: 4,
+  free_kick: 3,
   save: 3,
   phanourios_find: 3,
   near_miss: 2,
@@ -29,6 +43,11 @@ export const COOLDOWNS = {
   clash: 1.0,
   fulltime: 5.0,
   goal: 1.0,
+  penalty_awarded: 3.0,
+  penalty_scored: 1.0,
+  penalty_saved: 2.0,
+  foul: 4.0,
+  free_kick: 5.0,
   prayer: 0.5,
   mary_block: 3.0,
   save: 5.0,
@@ -71,6 +90,11 @@ const SHARED_BUCKETS = {
   goal_blue: ['goal_blue_1', 'goal_blue_2', 'goal_blue_3'],
   goal_generic: ['goal_generic_1', 'goal_generic_2', 'goal_generic_3', 'goal_generic_4'],
   goal_jesus: ['goal_jesus_1', 'goal_jesus_2', 'goal_jesus_3', 'goal_jesus_4'],
+  foul: ['foul_1', 'foul_2', 'foul_3'],
+  free_kick: ['free_kick_1', 'free_kick_2', 'free_kick_3'],
+  penalty_awarded: ['penalty_awarded_1', 'penalty_awarded_2', 'penalty_awarded_3'],
+  penalty_scored: ['penalty_scored_1', 'penalty_scored_2', 'penalty_scored_3'],
+  penalty_saved: ['penalty_saved_1', 'penalty_saved_2', 'penalty_saved_3'],
   save: ['save_1', 'save_2', 'save_3', 'save_4'],
   near_miss: ['near_miss_1', 'near_miss_2', 'near_miss_3', 'near_miss_4'],
   slide_tackle: ['slide_tackle_1', 'slide_tackle_2', 'slide_tackle_3'],
@@ -89,29 +113,54 @@ const SHARED_BUCKETS = {
 export const NARRATION_CLIPS = {
   en: { ...SHARED_BUCKETS },
   el: { ...SHARED_BUCKETS },
+  'el-church': { ...SHARED_BUCKETS },
+  'el-street': { ...SHARED_BUCKETS },
 };
 
 const PREFETCH_BUCKET_ORDER = [
   'prayer_jesus', 'prayer_mary', 'prayer_george', 'prayer_phanourios', 'kickoff', 'clash',
   'goal_gold', 'goal_blue', 'goal_generic', 'goal_jesus',
+  'foul', 'penalty_awarded', 'penalty_scored', 'penalty_saved', 'free_kick',
   'mary_block', 'phanourios_find', 'save', 'near_miss', 'long_shot', 'slide_tackle', 'steal',
   'last_30s', 'fulltime_win', 'fulltime_draw', 'fulltime_loss', 'fulltime_neutral',
 ];
 
 const langListeners = new Set();
 
-export function resolveNarrationLang(saved) {
-  if (saved === 'en' || saved === 'el' || saved === 'off') return saved;
-  return 'el';
+export function isGreekNarration(lang) {
+  return lang === 'random' || GREEK_COMMENTATORS.includes(lang);
+}
+
+// Resolve UI copy language ('el' | 'en') from a narration preference; 'off' falls back to browser locale.
+export function uiLanguageForNarration(langPref = 'random', browserLang) {
+  if (isGreekNarration(langPref)) return 'el';
+  if (langPref === 'en') return 'en';
+  const nav = typeof browserLang === 'string' ? browserLang : (globalThis.navigator?.language || '');
+  return nav.toLowerCase().startsWith('el') ? 'el' : 'en';
+}
+
+export function pickGreekCommentator(random = Math.random) {
+  return GREEK_COMMENTATORS[Math.floor(random() * GREEK_COMMENTATORS.length) % GREEK_COMMENTATORS.length];
+}
+
+// Preference resolution with migration from narration.v2:
+// - saved v3 value in NARRATION_LANGS wins;
+// - legacy v2 'en' / 'off' stays as is; legacy v2 'el' becomes 'random' so existing players hear the new commentators;
+// - unsaved / invalid defaults to 'random'.
+export function resolveNarrationLang(saved, legacyV2 = null) {
+  if (NARRATION_LANGS.includes(saved)) return saved;
+  if (legacyV2 === 'en' || legacyV2 === 'off') return legacyV2;
+  if (legacyV2 === 'el') return 'random';
+  return 'random';
 }
 
 export function narrationLang() {
-  return resolveNarrationLang(readPreference('narration.v2'));
+  return resolveNarrationLang(readPreference('narration.v3'), readPreference('narration.v2'));
 }
 
 export function setNarrationLang(lang) {
   if (!NARRATION_LANGS.includes(lang)) return;
-  savePreference('narration.v2', lang);
+  savePreference('narration.v3', lang);
   for (const fn of langListeners) fn(lang);
 }
 
@@ -121,7 +170,7 @@ export function onNarrationLangChange(fn) {
 }
 
 export function narrationLangLabel(lang = narrationLang()) {
-  return LANG_LABELS[lang] ?? LANG_LABELS.el;
+  return LANG_LABELS[lang] ?? LANG_LABELS.random;
 }
 
 export function clipUrl(lang, clipId) {
@@ -130,7 +179,7 @@ export function clipUrl(lang, clipId) {
 
 // Pure, deterministic narration queue engine (injectable timers/playback for unit tests and browser runtime).
 export function createNarrationEngine({
-  lang = 'el',
+  lang = 'random',
   getEnabled = () => true,
   now = () => performance.now() / 1000,
   random = Math.random,
@@ -139,7 +188,9 @@ export function createNarrationEngine({
   onDuck = () => {},
   catalog = NARRATION_CLIPS,
 } = {}) {
-  let currentLang = NARRATION_LANGS.includes(lang) ? lang : 'el';
+  const resolveActive = (pref) => (pref === 'random' ? pickGreekCommentator(random) : pref);
+  let prefLang = NARRATION_LANGS.includes(lang) ? lang : 'random';
+  let currentLang = resolveActive(prefLang);
   let active = null;       // { lang, clipId, category, priority, handle, token }
   let pending = null;      // { category, bucket, clipId, priority, queuedAt }
   let playToken = 0;
@@ -307,8 +358,10 @@ export function createNarrationEngine({
 
   function setLang(nextLang) {
     if (!NARRATION_LANGS.includes(nextLang)) return;
-    currentLang = nextLang;
-    if (currentLang === 'off') stop();
+    prefLang = nextLang;
+    const nextActive = resolveActive(prefLang);
+    if (nextActive !== currentLang || nextActive === 'off') stop();
+    currentLang = nextActive;
   }
 
   function resetMatch() {
@@ -316,6 +369,9 @@ export function createNarrationEngine({
     announcedLast30s = false;
     pendingShot = null;
     pending = null;
+    if (prefLang === 'random') {
+      currentLang = pickGreekCommentator(random);
+    }
   }
 
   function triggerPriestCallout(priestId) {
@@ -325,6 +381,7 @@ export function createNarrationEngine({
 
   function handleEvents(events, { match, teams, localTeam = 0, isLocal2P = false } = {}) {
     if (!events?.length) return;
+    const penRes = events.find((ev) => ev.type === 'penaltyResult');
     for (const e of events) {
       if (e.type === 'clash') {
         pendingShot = null;
@@ -339,7 +396,18 @@ export function createNarrationEngine({
           else bucket = (localTeam === 0 ? s0 > s1 : s1 > s0) ? 'fulltime_win' : 'fulltime_loss';
         }
         enqueue('fulltime', bucket);
+      } else if (e.type === 'penaltyResult') {
+        pendingShot = null;
+        if (e.scored) enqueue('penalty_scored', 'penalty_scored');
+        else enqueue('penalty_saved', 'penalty_saved');
+      } else if (e.type === 'foul') {
+        pendingShot = null;
+        if (e.penalty) enqueue('penalty_awarded', 'penalty_awarded');
+        else enqueue('foul', 'foul');
+      } else if (e.type === 'setpiece') {
+        if (e.kind === 'free') enqueue('free_kick', 'free_kick');
       } else if (e.type === 'goal') {
+        if (penRes?.scored) continue;
         pendingShot = null;
         const scorerId = e.ownGoal
           ? null
@@ -362,6 +430,7 @@ export function createNarrationEngine({
         pendingShot = null;
         enqueue('mary_block', 'mary_block');
       } else if (e.type === 'parry' || e.type === 'catch') {
+        if (penRes && !penRes.scored) continue;
         pendingShot = null;
         const keeperId = typeof e.keeper === 'string'
           ? e.keeper
@@ -421,6 +490,7 @@ export function createNarrationEngine({
 
   return {
     get lang() { return currentLang; },
+    get prefLang() { return prefLang; },
     get active() { return active ? { lang: active.lang, clipId: active.clipId, category: active.category, priority: active.priority } : null; },
     get pending() {
       if (pending) return { category: pending.category, clipId: pending.clipId, priority: pending.priority };
@@ -560,7 +630,7 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
 
   const unsubLang = onNarrationLangChange((next) => {
     engine.setLang(next);
-    if (matchStarted && next !== 'off') prefetchLanguage(next);
+    if (matchStarted && engine.lang !== 'off') prefetchLanguage(engine.lang);
   });
   const unsubAudio = onAudioChange(({ enabled, narrationVolume: vol }) => {
     if (!enabled || vol <= 0) engine.stop();
@@ -582,6 +652,7 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
     },
     resetMatch() {
       engine.resetMatch();
+      if (matchStarted && engine.lang !== 'off') prefetchLanguage(engine.lang);
     },
     stop() {
       engine.stop();
@@ -595,6 +666,7 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
     getStats() {
       return {
         lang: engine.lang,
+        prefLang: engine.prefLang,
         matchStarted,
         loadedCount: buffers.size,
         fetchedCount: fetchedUrls.size,

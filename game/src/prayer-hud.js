@@ -118,12 +118,11 @@ function buildHandCrossSvg(team) {
 </svg>`;
 }
 
+import { uiLanguageForNarration } from './narration.js';
+
 export function prayerIdleCaption(deviceType, langPref = 'en', { narrow = false, browserLang } = {}) {
   if (!deviceType) return null;
-  const nav = typeof browserLang === 'string' ? browserLang : (globalThis.navigator?.language || '');
-  const lang = langPref === 'el' || langPref === 'en'
-    ? langPref
-    : (nav.toLowerCase().startsWith('el') ? 'el' : 'en');
+  const lang = uiLanguageForNarration(langPref, browserLang);
   const title = lang === 'el'
     ? (narrow ? 'Προσευχή για ευλογία' : 'Προσευχήσου για να λάβεις ευλογία')
     : (narrow ? 'Pray for a blessing' : 'Pray to receive a blessing');

@@ -16,7 +16,9 @@ export async function checkMatchSettings({ url, send, evaluate, load, advance, f
     selected: document.querySelector('#difficulty :checked').value, paused: document.querySelector('#pause-menu').open
   })`);
   async function tap(selector) {
-    const p = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    // Scroll it into view first, as a player would: the pause menu scrolls on a landscape phone.
+    const p = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
+      el.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2, id: 1 }; })()`);
     await fingers('touchStart', p);
     await fingers('touchEnd');

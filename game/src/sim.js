@@ -1,7 +1,8 @@
 // Match simulation: pure logic, no rendering. Vectors are plain {x, z} (ground) plus ball.y for height.
 // Team 0 attacks +x, team 1 attacks -x. Slot 0 of each team is the goalkeeper.
-import { PITCH, PLAYER, BALL, MATCH, PRAYER, PRAYER_KINDS, prayerDuration, ROSTER, FORMATIONS, SQUADS, pitchFor, REFEREE, AI_LEVELS, resolveLevel, STAMINA } from './config.js';
+import { PITCH, PLAYER, BALL, MATCH, FOUL, ARCADE, PRAYER, PRAYER_KINDS, prayerDuration, ROSTER, FORMATIONS, SQUADS, pitchFor, REFEREE, AI_LEVELS, resolveLevel, STAMINA } from './config.js';
 import { teamStats, recordEvent } from './stats.js';
+import { arcadeInput } from './arcade-controls.js';
 
 // Half length and width of the current match's pitch. createMatch, kickoff and step set them from m.pitch
 // (one match is simulated at a time); goal and box sizes don't depend on the mode.
@@ -144,17 +145,18 @@ export function createMatch(seed = Date.now(), opts = {}) {
         team, slot, info, isGK: slot === 0,
         pos: { x: 0, z: 0 }, vel: { x: 0, z: 0 }, facing: 0,
         anim: 'idle', actionT: 0, stun: 0, tackleCd: 0, aiT: 0, holdT: 0,
-        knockCd: 0, burstT: 0, oneTwoT: -1, recvT: -9, highRecvT: -9, jesusShotT: -9, spot: null, spotT: 0, drib: null, slideT: -1, slideDone: true, stamina: 1,
+        knockCd: 0, burstT: 0, oneTwoT: -1, recvT: -9, highRecvT: -9, jesusShotT: -9, shieldT: -9, spot: null, spotT: 0, drib: null, slideT: -1, slideDone: true, stamina: 1,
       });
     });
   }
   const m = {
     seed: seed | 0,
+    gameplay: opts.gameplay === 'arcade' ? 'arcade' : 'sim',
     players,
-    referee: { info: REFEREE, team: null, pos: { x: 0, z: 0 }, vel: { x: 0, z: 0 }, speed: 0, facing: 0, anim: 'idle', attack: 1 },
+    referee: { info: REFEREE, team: null, pos: { x: 0, z: 0 }, vel: { x: 0, z: 0 }, speed: 0, facing: 0, anim: 'idle', actionT: 0, attack: 1 },
     ball: { pos: { x: 0, y: BALL.radius, z: 0 }, vel: { x: 0, y: 0, z: 0 }, owner: null, receiver: null, shot: null, lastTouch: null, noPickup: new Map(), foundBy: null },
     score: [0, 0], stats: [teamStats(), teamStats()], clock: MATCH.seconds, t: 0,
-    phase: 'play', phaseT: 0, events: [], rand: mulberry32(seed),
+    phase: 'play', phaseT: 0, setpiece: null, foulInfo: null, events: [], rand: mulberry32(seed),
     // One controlled priest per human side (null for an AI side). m.human, m.charge and m.charging stay
     // as aliases for team 0, so single-player callers keep working.
     humanTeams: [opts.humans?.[0] ?? true, opts.humans?.[1] ?? false], humans: [null, null],
@@ -230,8 +232,9 @@ export function kickoff(m, team) {
   stopReferee(m, 'idle');
   for (const t of [0, 1]) m.humans[t] = m.humanTeams[t] ? m.players.find((p) => p.team === t && p.slot === 4) : null;
   give(m, taker);
-  m.phase = 'play'; m.lastTeam = team;
-  for (const p of m.players) { p.spot = null; p.drib = null; p.oneTwoT = -1; p.burstT = 0; p.highRecvT = -9; }
+  m.phase = 'play'; m.phaseT = 0; m.setpiece = null; m.foulInfo = null; m.lastTeam = team;
+  m.referee.actionT = 0;
+  for (const p of m.players) { p.spot = null; p.drib = null; p.oneTwoT = -1; p.burstT = 0; p.highRecvT = -9; p.shieldT = -9; }
   m.events.push({ type: 'kickoff', team });
 }
 
@@ -393,10 +396,10 @@ export function oneTwo(m, p, dir) {
   return true;
 }
 
-// Knock-on: push the ball ahead and sprint onto it. Faster, but anyone can take it.
+// Knock-on: push the ball ahead and sprint onto it. Faster, but anyone can take it. Disabled in Arcade (sticky ball).
 export function knockOn(m, p, dir) {
   const b = m.ball;
-  if (b.owner !== p || p.knockCd > 0) return false;
+  if (m.gameplay === 'arcade' || m.phase !== 'play' || b.owner !== p || p.knockCd > 0) return false;
   if (!dir || hyp(dir.x, dir.z) < 0.1) dir = facingDir(p);
   const u = unit(dir.x, dir.z), along = Math.max(5, p.vel.x * u.x + p.vel.z * u.z), s = along + 4.5;
   b.owner = null; b.lastTouch = p; b.vel = { x: u.x * s, y: 0, z: u.z * s };
@@ -567,6 +570,389 @@ export function switchToAim(m, aim, team = 0) {
   if (best) m.humans[team] = best;
 }
 
+// ---------- foul cone, arcade steals & set-piece helpers ----------
+const FOUL_COS = Math.cos((FOUL.coneHalfDeg * Math.PI) / 180);
+
+// True when contact from `tacklerPos` arrives inside ±FOUL.coneHalfDeg of the carrier's running axis
+// (both straight in front and straight behind). Uses carrier's facing when standing still.
+export function isInFoulCone(carrier, tacklerPos) {
+  const sp = hyp(carrier.vel.x, carrier.vel.z);
+  const dir = sp > 0.4 ? { x: carrier.vel.x / sp, z: carrier.vel.z / sp } : facingDir(carrier);
+  const dx = tacklerPos.x - carrier.pos.x, dz = tacklerPos.z - carrier.pos.z, d = hyp(dx, dz);
+  if (d < 1e-4) return true;
+  return Math.abs((dx * dir.x + dz * dir.z) / d) >= FOUL_COS;
+}
+
+// Clean Arcade tackle: direct ownership transfer, ~0.6 s shield for the new owner, short stagger for the loser.
+function arcadeSteal(m, tackler, carrier, isSlide) {
+  const b = m.ball, f = facingDir(tackler);
+  b.owner = tackler; b.receiver = null; b.passer = null; b.shot = null; b.lastTouch = tackler; b.clashDrop = false;
+  b.pos = { x: tackler.pos.x + f.x * PLAYER.dribbleOffset, y: BALL.radius, z: tackler.pos.z + f.z * PLAYER.dribbleOffset };
+  b.vel = { x: tackler.vel.x, y: 0, z: tackler.vel.z };
+  tackler.shieldT = m.t + ARCADE.shieldTime;
+  if (isSlide) {
+    tackler.slideDone = true; tackler.slideHit = true; tackler.slideMissed = false;
+    tackler.stun = 0; tackler.anim = 'run'; tackler.actionT = 0;
+  }
+  carrier.stun = ARCADE.loserStun; carrier.anim = 'stunned'; carrier.actionT = ARCADE.loserStun;
+  b.noPickup.set(carrier, m.t + ARCADE.shieldTime);
+  m.lastTeam = tackler.team;
+  give(m, tackler);
+  recordEvent(m, { type: 'steal', team: tackler.team, arcade: true });
+}
+
+// Inside the defending team's penalty box? (i.e. inside the fouled team's attacking box).
+function isInDefendingBox(spot, defTeam) {
+  const gx = ownGoal(defTeam).x, out = attackDir(defTeam);
+  return (spot.x - gx) * out <= PITCH.boxDepth && Math.abs(spot.z) <= PITCH.boxWidth / 2;
+}
+
+function callFoul(m, offender, victim) {
+  const spot = { x: clamp(victim.pos.x, -HL + 1, HL - 1), z: clamp(victim.pos.z, -HW + 1, HW - 1) };
+  const penalty = isInDefendingBox(spot, offender.team);
+  m.phase = 'foul';
+  m.phaseT = FOUL.foulPause;
+  m.setpiece = null;
+  m.foulInfo = { team: offender.team, awardTeam: victim.team, victim, offender, spot, penalty, called: false };
+  const b = m.ball;
+  b.owner = null; b.receiver = null; b.passer = null; b.shot = null; b.clashDrop = false;
+  b.pos = { x: spot.x, y: BALL.radius, z: spot.z };
+  b.vel = { x: 0, y: 0, z: 0 };
+  victim.anim = 'fouled'; victim.actionT = 1.53; victim.stun = FOUL.foulPause; victim.vel = { x: 0, z: 0 }; victim.slideDone = true;
+  offender.slideDone = true; offender.slideHit = true; offender.stun = Math.max(offender.stun, 0.6);
+  for (const t of [0, 1]) { m.chargings[t] = false; m.charges[t] = 0; }
+  recordEvent(m, { type: 'foul', team: offender.team, victim: victim.info?.id ?? victim.slot, pos: { x: spot.x, z: spot.z }, penalty });
+}
+
+// -1 top of goal (-z), 0 centre, +1 bottom (+z). Matches setpiece-hud.js penaltyCell() exactly.
+function readPenaltyCell(input) {
+  if (!input) return 0;
+  const z = input.aim ? input.aim.z / 3.5 : input.move?.z ?? 0;
+  return z < -0.35 ? -1 : z > 0.35 ? 1 : 0;
+}
+
+function setupSetpiece(m) {
+  const fi = m.foulInfo;
+  if (!fi) { m.phase = 'play'; m.setpiece = null; return; }
+  const team = fi.awardTeam, defTeam = 1 - team, dir = attackDir(team);
+  const defGK = m.players.find((q) => q.team === defTeam && q.isGK);
+  const atkGK = m.players.find((q) => q.team === team && q.isGK);
+  for (const p of m.players) {
+    p.vel = { x: 0, z: 0 }; p.speed = 0; p.stun = 0; p.actionT = 0; p.anim = 'idle';
+    p.slideDone = true; p.slideT = -1; p.drib = null; p.spot = null; p.oneTwoT = -1; p.burstT = 0; p.shieldT = -9;
+  }
+  for (const t of [0, 1]) { m.chargings[t] = false; m.charges[t] = 0; }
+
+  const b = m.ball;
+  b.receiver = null; b.passer = null; b.shot = null; b.clashDrop = false; b.inNet = false; b.noPickup.clear();
+
+  if (fi.penalty) {
+    const gx = dir * HL;
+    const spot = { x: dir * (HL - FOUL.penaltySpotDist), z: 0 };
+    const taker = m.players.find((q) => q.team === team && q.slot === 4)
+      ?? (!fi.victim.isGK ? fi.victim : teamOf(m, team).find((q) => !q.isGK));
+    taker.pos = { x: spot.x - dir * 2.4, z: 0 };
+    taker.facing = dir > 0 ? 0 : Math.PI;
+    defGK.pos = { x: gx - dir * 0.8, z: 0 };
+    defGK.facing = dir > 0 ? Math.PI : 0;
+    atkGK.pos = { x: clamp(basePos(atkGK, m).x, -HL + 0.6, HL - 0.6), z: 0 };
+    atkGK.facing = dir > 0 ? 0 : Math.PI;
+    // Place all other outfield players cleanly outside the penalty box along the edge.
+    const boxEdgeX = gx - dir * (PITCH.boxDepth + 2.2);
+    const others = m.players.filter((q) => q !== taker && q !== defGK && q !== atkGK);
+    others.forEach((q, idx) => {
+      const side = idx % 2 === 0 ? -1 : 1;
+      const rank = Math.floor(idx / 2);
+      q.pos = {
+        x: clamp(boxEdgeX - dir * (rank * 1.4), -HL + 1.5, HL - 1.5),
+        z: clamp(side * (2.6 + rank * 2.4), -HW + 1.5, HW - 1.5),
+      };
+      q.facing = Math.atan2(spot.z - q.pos.z, spot.x - q.pos.x);
+    });
+    b.owner = taker;   // kept on spot until strike so Arcade controls treat B as Shoot!
+    b.pos = { x: spot.x, y: BALL.radius, z: spot.z };
+    b.vel = { x: 0, y: 0, z: 0 };
+    b.lastTouch = taker;
+    m.setpiece = {
+      kind: 'penalty', team, spot, taker, keeper: defGK,
+      state: 'aim', timer: FOUL.penaltyTimeout, aiDelay: 0.9 + m.rand() * 0.45,
+      aimCell: 0, charge: 0.55, keeperDive: 0, humanKeeperCell: 0, runT: 0,
+    };
+    m.phase = 'setpiece';
+    m.phaseT = FOUL.penaltyTimeout;
+    give(m, taker);
+    give(m, defGK);
+    m.referee.pos = { x: clamp(spot.x - dir * 2.5, -HL + 1.5, HL - 1.5), z: clamp(-PITCH.boxWidth / 2 - 2.0, -HW + 1.5, HW - 1.5) };
+    stopReferee(m, 'idle');
+  } else {
+    const spot = { x: clamp(fi.spot.x, -HL + 1.5, HL - 1.5), z: clamp(fi.spot.z, -HW + 1.5, HW - 1.5) };
+    const taker = !fi.victim.isGK ? fi.victim : teamOf(m, team).find((q) => !q.isGK);
+    const toGoal = unit(dir * HL - spot.x, -spot.z);
+    taker.pos = { x: clamp(spot.x - toGoal.x * 0.65, -HL + 0.8, HL - 0.8), z: clamp(spot.z - toGoal.z * 0.65, -HW + 0.8, HW - 0.8) };
+    taker.facing = Math.atan2(toGoal.z, toGoal.x);
+    // Push opponents at least FOUL.freeKickGap (6 m) back from the spot, toward their own goal.
+    for (const q of teamOf(m, defTeam)) {
+      if (q.isGK) continue;
+      const dx = q.pos.x - spot.x, dz = q.pos.z - spot.z, d = hyp(dx, dz);
+      if (d < FOUL.freeKickGap) {
+        const pushDir = d > 0.2 ? { x: dx / d, z: dz / d } : toGoal;
+        // Prefer pushing between ball and defended goal so opponents form a sensible wall.
+        const wx = pushDir.x * 0.55 + toGoal.x * 0.45, wz = pushDir.z * 0.55 + toGoal.z * 0.45;
+        const u = unit(wx, wz);
+        let nx = clamp(spot.x + u.x * (FOUL.freeKickGap + 0.5), -HL + 0.8, HL - 0.8);
+        let nz = clamp(spot.z + u.z * (FOUL.freeKickGap + 0.5), -HW + 0.8, HW - 0.8);
+        if (hyp(nx - spot.x, nz - spot.z) < FOUL.freeKickGap) {
+          // If wall hits a touchline/endline, push laterally/back cleanly to honour >= 6 m gap.
+          const alt = { x: -toGoal.x, z: spot.z >= 0 ? -1 : 1 };
+          const au = unit(alt.x, alt.z);
+          nx = clamp(spot.x + au.x * (FOUL.freeKickGap + 0.6), -HL + 0.8, HL - 0.8);
+          nz = clamp(spot.z + au.z * (FOUL.freeKickGap + 0.6), -HW + 0.8, HW - 0.8);
+        }
+        q.pos = { x: nx, z: nz };
+      }
+      q.facing = Math.atan2(spot.z - q.pos.z, spot.x - q.pos.x);
+    }
+    // Keep teammates clear of the taker by at least 2.5 m so passes have room.
+    for (const q of teamOf(m, team)) {
+      if (q === taker || q.isGK) continue;
+      const d = hyp(q.pos.x - spot.x, q.pos.z - spot.z);
+      if (d < 3.0) {
+        const side = q.pos.z >= spot.z ? 1 : -1;
+        q.pos = { x: clamp(spot.x + dir * 3.5, -HL + 1.5, HL - 1.5), z: clamp(spot.z + side * 4.5, -HW + 1.5, HW - 1.5) };
+      }
+      q.facing = Math.atan2(spot.z - q.pos.z, spot.x - q.pos.x);
+    }
+    b.owner = taker;
+    b.pos = { x: spot.x, y: BALL.radius, z: spot.z };
+    b.vel = { x: 0, y: 0, z: 0 };
+    b.lastTouch = taker;
+    m.setpiece = { kind: 'free', team, spot, taker, timer: FOUL.setpieceTimeout, aiDelay: 0.75 + m.rand() * 0.35 };
+    m.phase = 'setpiece';
+    m.phaseT = FOUL.setpieceTimeout;
+    give(m, taker);
+    stopReferee(m, 'idle');
+  }
+  m.lastTeam = team;
+  recordEvent(m, { type: 'setpiece', kind: m.setpiece.kind, team });
+}
+
+function executeAiFreeKick(m, sp) {
+  const p = sp.taker, dir = attackDir(p.team), gx = dir * HL;
+  const distGoal = hyp(gx - sp.spot.x, sp.spot.z);
+  const ang = goalAngle(p.team, sp.spot);
+  if (distGoal < 23 && ang > 0.22) {
+    shoot(m, p, clamp(0.45 + distGoal / 40 + (m.rand() - 0.5) * 0.15, 0.35, 0.85), 0);
+  } else {
+    let best = null, bestV = -Infinity;
+    for (const q of teamOf(m, p.team)) {
+      if (q === p || q.isGK) continue;
+      const pt = passTarget(m, p, q);
+      if (pt.value > bestV) { bestV = pt.value; best = q; }
+    }
+    if (best) passTo(m, p, best);
+    else pass(m, p, { x: dir, z: 0 });
+  }
+  m.phase = 'play';
+  m.phaseT = 0;
+  m.setpiece = null;
+  m.foulInfo = null;
+}
+
+function startPenaltyRunup(m, charge, inputs, hs) {
+  const sp = m.setpiece;
+  if (!sp || sp.kind !== 'penalty' || sp.state !== 'aim') return;
+  const defTeam = 1 - sp.team, gk = sp.keeper;
+  sp.charge = clamp(charge ?? 0.55, 0.25, 0.92);
+  // Lock keeper dive at the exact moment of the shot!
+  if (hs?.[defTeam] === gk && inputs?.[defTeam]) {
+    sp.keeperDive = readPenaltyCell(inputs[defTeam]);
+  } else {
+    const kn = knobsFor(m, defTeam, hs?.[defTeam]);
+    const saveP = kn.penSave ?? 0.42;
+    if (m.rand() < saveP) {
+      sp.keeperDive = sp.aimCell;
+    } else {
+      const others = [-1, 0, 1].filter((c) => c !== sp.aimCell);
+      sp.keeperDive = others[m.rand() < 0.5 ? 0 : 1];
+    }
+  }
+  sp.state = 'runup';
+  sp.runT = FOUL.penaltyRunTime;
+  sp.taker.anim = 'penalty_run';
+  sp.taker.actionT = 1.0;
+  m.chargings[sp.team] = false;
+  m.charges[sp.team] = 0;
+}
+
+function strikePenalty(m) {
+  const sp = m.setpiece;
+  if (!sp || sp.kind !== 'penalty') return;
+  const taker = sp.taker, gk = sp.keeper, team = sp.team, dir = attackDir(team);
+  const b = m.ball;
+  b.owner = taker;
+  b.pos = { x: sp.spot.x, y: BALL.radius, z: sp.spot.z };
+  const gx = dir * (HL + 0.5);
+  const tz = sp.aimCell * (GW - 0.85);
+  const ty = clamp(0.45 + 1.35 * sp.charge, 0.45, PITCH.goalHeight - BALL.radius - 0.25);
+  const dx = gx - sp.spot.x, dz = tz - sp.spot.z, d = hyp(dx, dz) || 1;
+  const speed = (23 + 7 * sp.charge) * taker.info.power;
+  const T = d / speed;
+  const vy = (ty - BALL.radius + 0.5 * BALL.gravity * T * T) / T;
+  release(m, taker, (dx / d) * speed, vy, (dz / d) * speed, 'kick', 'shot');
+  b.shot = {
+    team, rolled: false, shooter: taker, dist: FOUL.penaltySpotDist, volley: false,
+    penalty: true, aimCell: sp.aimCell, keeperDive: sp.keeperDive, charge: sp.charge, resolved: false,
+  };
+  // Launch keeper's committed dive immediately so the visual dive tracks the shot!
+  gk.anim = 'dive'; gk.actionT = 0.95; gk.moveKind = 'dive';
+  gk.vel = { x: 0, z: sp.keeperDive * 6.8 };
+  m.phase = 'play';
+  m.phaseT = 0;
+  m.setpiece = null;
+  m.foulInfo = null;
+}
+
+function tickActivePrayers(m, dt) {
+  if (!m.prayersEnabled || !m.prayers) return;
+  for (const pr of m.prayers) {
+    if (pr.active) {
+      pr.timeLeft -= dt;
+      if (pr.timeLeft <= 1e-6) { pr.active = null; pr.timeLeft = 0; pr.riderSlot = -1; }
+    }
+  }
+}
+
+function stepFoul(m, dt) {
+  tickActivePrayers(m, dt);
+  m.phaseT -= dt;
+  const fi = m.foulInfo;
+  for (const p of m.players) {
+    p.actionT = Math.max(0, p.actionT - dt);
+    p.stun = Math.max(0, p.stun - dt);
+    const drag = Math.exp(-5.0 * dt);
+    p.vel.x *= drag; p.vel.z *= drag;
+    p.pos.x = clamp(p.pos.x + p.vel.x * dt, -HL + (p.isGK ? 0.6 : 0.5), HL - (p.isGK ? 0.6 : 0.5));
+    p.pos.z = clamp(p.pos.z + p.vel.z * dt, -HW + 0.4, HW - 0.4);
+    p.speed = hyp(p.vel.x, p.vel.z);
+    if (p !== fi?.victim && p.actionT <= 0 && p.stun <= 0) {
+      p.anim = p.speed > 0.8 ? 'run' : 'idle';
+    }
+  }
+  // Referee runs toward the foul spot and plays foul_call!
+  if (fi) {
+    const ref = m.referee;
+    const dx = fi.spot.x - ref.pos.x, dz = fi.spot.z - ref.pos.z, d = hyp(dx, dz);
+    if (!fi.called && (d <= 3.8 || m.phaseT <= 0.78)) {
+      fi.called = true;
+      stopReferee(m, 'foul_call');
+      ref.facing = Math.atan2(dz, dx);
+      ref.actionT = 1.27;
+    } else if (!fi.called && d > 0.2) {
+      const sp = Math.min(PLAYER.sprint, 5.5 * d, d / dt);
+      ref.speed = sp;
+      ref.vel.x = (dx / d) * sp; ref.vel.z = (dz / d) * sp;
+      ref.pos.x = clamp(ref.pos.x + ref.vel.x * dt, -HL + 1, HL - 1);
+      ref.pos.z = clamp(ref.pos.z + ref.vel.z * dt, -HW + 1, HW - 1);
+      ref.anim = sp > 5.6 ? 'sprint' : 'run';
+      ref.facing = Math.atan2(dz, dx);
+    } else {
+      ref.actionT = Math.max(0, (ref.actionT ?? 0) - dt);
+    }
+  }
+  if (m.phaseT <= 0) setupSetpiece(m);
+}
+
+function stepSetpiece(m, inputs, hs, dt) {
+  tickActivePrayers(m, dt);
+  const sp = m.setpiece;
+  if (!sp) { m.phase = 'play'; return; }
+  const b = m.ball;
+  // Keep ball pinned cleanly on the set-piece spot until struck.
+  b.pos.x = sp.spot.x; b.pos.y = BALL.radius; b.pos.z = sp.spot.z;
+  b.vel.x = 0; b.vel.y = 0; b.vel.z = 0;
+
+  if (sp.kind === 'free') {
+    sp.timer ??= FOUL.setpieceTimeout;
+    sp.aiDelay ??= 0.7;
+    sp.timer -= dt;
+    m.phaseT = Math.max(0, sp.timer);
+    // Route human taker actions through humanActions (which applies arcadeInput!).
+    const t = sp.team;
+    if (hs[t] === sp.taker && inputs[t]) {
+      humanActions(m, t, sp.taker, inputs[t], dt);
+      if (m.ball.owner !== sp.taker) {
+        m.phase = 'play'; m.phaseT = 0; m.setpiece = null; m.foulInfo = null;
+        return;
+      }
+      // Let human taker gently rotate facing toward stick / aim while lining up.
+      const inp = inputs[t];
+      const aimDir = inp.aim ? { x: inp.aim.x - sp.spot.x, z: inp.aim.z - sp.spot.z } : inp.move;
+      if (aimDir && hyp(aimDir.x, aimDir.z) > 0.2) {
+        sp.taker.facing = Math.atan2(aimDir.z, aimDir.x);
+      }
+    } else {
+      sp.aiDelay -= dt;
+      if (sp.aiDelay <= 0) { executeAiFreeKick(m, sp); return; }
+    }
+    if (sp.timer <= 0) { executeAiFreeKick(m, sp); return; }
+    return;
+  }
+
+  // Penalty set piece
+  if (!sp.state) {
+    sp.state = 'aim';
+    sp.timer ??= FOUL.penaltyTimeout;
+    sp.aiDelay ??= 0.7;
+    sp.aimCell ??= 0;
+    sp.keeper ??= m.players.find((q) => q.team === 1 - sp.team && q.isGK);
+  }
+  if (sp.state === 'aim') {
+    sp.timer -= dt;
+    m.phaseT = Math.max(0, sp.timer);
+    const t = sp.team, defTeam = 1 - t;
+    // Defending human keeper can steer aim marker before the shot locks.
+    if (hs[defTeam] === sp.keeper && inputs[defTeam]) {
+      sp.humanKeeperCell = readPenaltyCell(inputs[defTeam]);
+    }
+    if (hs[t] === sp.taker && inputs[t]) {
+      humanActions(m, t, sp.taker, inputs[t], dt);
+      if (sp.state !== 'aim') return;
+    } else {
+      sp.aiDelay -= dt;
+      if (sp.aiDelay <= 0) {
+        const r = m.rand();
+        sp.aimCell = r < 0.42 ? -1 : r < 0.84 ? 1 : 0;
+        startPenaltyRunup(m, 0.45 + m.rand() * 0.42, inputs, hs);
+        return;
+      }
+    }
+    if (sp.timer <= 0) {
+      if (!(hs[t] === sp.taker && inputs[t])) {
+        const r = m.rand();
+        sp.aimCell = r < 0.42 ? -1 : r < 0.84 ? 1 : 0;
+      }
+      startPenaltyRunup(m, m.charges[t] > 0.15 ? m.charges[t] : 0.55, inputs, hs);
+    }
+    return;
+  }
+
+  // Penalty run-up phase: taker approaches ball playing penalty_run, then strikes!
+  if (sp.state === 'runup') {
+    const dir = attackDir(sp.team);
+    sp.runT -= dt;
+    m.phaseT = Math.max(0, sp.runT);
+    const prog = clamp(1 - sp.runT / FOUL.penaltyRunTime, 0, 1);
+    const startX = sp.spot.x - dir * 2.4, endX = sp.spot.x - dir * 0.55;
+    sp.taker.pos.x = startX + (endX - startX) * prog;
+    sp.taker.pos.z = sp.spot.z;
+    sp.taker.vel = { x: dir * (1.85 / FOUL.penaltyRunTime), z: 0 };
+    sp.taker.speed = hyp(sp.taker.vel.x, sp.taker.vel.z);
+    sp.taker.facing = dir > 0 ? 0 : Math.PI;
+    sp.taker.anim = 'penalty_run';
+    if (sp.runT <= 0) strikePenalty(m);
+  }
+}
+
 // ---------- slide tackle ----------
 // Old-arcade slide: a burst along the slide direction that the slider can't steer, slowing to a stop
 // over ~3 m; his leading boot (~1 m ahead of his body) strips the carrier or pokes a loose ball away.
@@ -608,28 +994,45 @@ function slideStep(m, p, dt) {
   }
   p.pos.x += p.vel.x * dt; p.pos.z += p.vel.z * dt;
   const b = m.ball, foot = { x: p.pos.x + p.slideDir.x * SLIDE.reach, z: p.pos.z + p.slideDir.z * SLIDE.reach };
-  if (!p.slideHit && p.slideT > 0.1 && sp > 2) {
+  if (m.phase === 'play' && !p.slideHit && p.slideT > 0.1 && sp > 2) {
     const c = b.owner;
     if (c && c.team !== p.team && !(c.isGK && inOwnBox(c)) && hyp(c.pos.x - foot.x, c.pos.z - foot.z) < 1.1) {
       p.slideHit = true;                                // one go at him
-      const behind = (c.vel.x * p.slideDir.x + c.vel.z * p.slideDir.z) > 2 && (c.pos.x - p.pos.x) * p.slideDir.x + (c.pos.z - p.pos.z) * p.slideDir.z > 0;
-      const ah = activeHuman(m, p.team);
-      const tMul = ah === p ? 1 : (knobsFor(m, p.team, ah).tackle ?? 1);
-      const baseChance = clamp(0.8 * p.info.tackle - (behind ? 0.3 : 0), 0.15, 0.92);
-      const chance = tMul === 1 ? baseChance : clamp(baseChance * tMul, 0.1, 0.92);
-      const won = m.rand() < chance;
-      if (won && isGeorgeRider(m, c)) {
-        throwGeorgeRider(m, c);                        // the horse takes the hit; the slide counts as a miss
+      if (m.gameplay === 'arcade' && (c.shieldT ?? -9) > m.t) {
         p.slideMissed = true;
-      } else if (won) {
-        const side = (m.rand() - 0.5) * 4;
-        b.owner = null;
-        b.vel = { x: p.slideDir.x * 6 - p.slideDir.z * side, y: 0.6, z: p.slideDir.z * 6 + p.slideDir.x * side };
-        b.receiver = null; b.noPickup.set(c, m.t + 0.7); b.noPickup.set(p, m.t + 0.5);
-        c.stun = 0.9; c.anim = 'stunned'; c.actionT = 0.9;      // taken off his feet
-        m.lastTeam = p.team;
-        b.lastTouch = p;
-        recordEvent(m, { type: 'steal', team: p.team, kind: 'slide' });
+      } else if (isGeorgeRider(m, c)) {
+        const behind = (c.vel.x * p.slideDir.x + c.vel.z * p.slideDir.z) > 2 && (c.pos.x - p.pos.x) * p.slideDir.x + (c.pos.z - p.pos.z) * p.slideDir.z > 0;
+        const ah = activeHuman(m, p.team);
+        const tMul = ah === p ? 1 : (knobsFor(m, p.team, ah).tackle ?? 1);
+        const baseChance = clamp(0.8 * p.info.tackle - (behind ? 0.3 : 0), 0.15, 0.92);
+        const chance = tMul === 1 ? baseChance : clamp(baseChance * tMul, 0.1, 0.92);
+        const won = (m.gameplay === 'arcade' && !isInFoulCone(c, p.pos)) || m.rand() < chance;
+        if (won) {
+          throwGeorgeRider(m, c);                       // St George's horse absorbs the slide!
+          p.slideMissed = true;
+        }
+      } else if (!c.hold && !p.hold && isInFoulCone(c, p.pos)) {
+        callFoul(m, p, c);                              // contact inside ±22° front/rear cone -> foul!
+        return;
+      } else if (m.gameplay === 'arcade') {
+        arcadeSteal(m, p, c, true);                     // clean side slide in Arcade -> direct steal!
+        return;
+      } else {
+        const behind = (c.vel.x * p.slideDir.x + c.vel.z * p.slideDir.z) > 2 && (c.pos.x - p.pos.x) * p.slideDir.x + (c.pos.z - p.pos.z) * p.slideDir.z > 0;
+        const ah = activeHuman(m, p.team);
+        const tMul = ah === p ? 1 : (knobsFor(m, p.team, ah).tackle ?? 1);
+        const baseChance = clamp(0.8 * p.info.tackle - (behind ? 0.3 : 0), 0.15, 0.92);
+        const chance = tMul === 1 ? baseChance : clamp(baseChance * tMul, 0.1, 0.92);
+        if (m.rand() < chance) {
+          const side = (m.rand() - 0.5) * 4;
+          b.owner = null;
+          b.vel = { x: p.slideDir.x * 6 - p.slideDir.z * side, y: 0.6, z: p.slideDir.z * 6 + p.slideDir.x * side };
+          b.receiver = null; b.noPickup.set(c, m.t + 0.7); b.noPickup.set(p, m.t + 0.5);
+          c.stun = 0.9; c.anim = 'stunned'; c.actionT = 0.9;    // taken off his feet
+          m.lastTeam = p.team;
+          b.lastTouch = p;
+          recordEvent(m, { type: 'steal', team: p.team, kind: 'slide' });
+        }
       }
     } else if (!c && !b.shot?.jesus && b.pos.y < 0.8 && hyp(b.pos.x - foot.x, b.pos.z - foot.z) < 0.8) {
       p.slideHit = true;                                // a loose ball gets poked on
@@ -645,21 +1048,39 @@ function slideStep(m, p, dt) {
 }
 
 export function tackle(m, p) {
-  if (p.tackleCd > 0 || p.stun > 0) return;
+  if (m.phase !== 'play' || p.tackleCd > 0 || p.stun > 0) return;
   p.tackleCd = 0.9; p.anim = 'tackle'; p.actionT = 0.72;
   const c = m.ball.owner;
   if (!c || c.team === p.team || (c.isGK && inOwnBox(c))) return;   // the ball is in the keeper's hands
   const d = hyp(c.pos.x - p.pos.x, c.pos.z - p.pos.z);
   if (d > 1.9) return;
+  if (m.gameplay === 'arcade' && (c.shieldT ?? -9) > m.t) {
+    p.stun = 0.25;                                      // protected new owner: cannot steal straight back
+    return;
+  }
+  if (isGeorgeRider(m, c)) {
+    const ah = activeHuman(m, p.team);
+    const tMul = ah === p ? 1 : (knobsFor(m, p.team, ah).tackle ?? 1);
+    const baseChance = clamp(0.55 * p.info.tackle, 0.1, 0.9);
+    const chance = tMul === 1 ? baseChance : clamp(baseChance * tMul, 0.08, 0.9);
+    const won = (m.gameplay === 'arcade' && !isInFoulCone(c, p.pos)) || m.rand() < chance;
+    if (won) throwGeorgeRider(m, c);
+    p.stun = 0.35;
+    return;
+  }
+  if (!c.hold && !p.hold && isInFoulCone(c, p.pos)) {
+    callFoul(m, p, c);                                  // contact inside ±22° front/rear cone -> foul!
+    return;
+  }
+  if (m.gameplay === 'arcade') {
+    arcadeSteal(m, p, c, false);                        // clean side tackle in Arcade -> always steals directly!
+    return;
+  }
   const ah = activeHuman(m, p.team);
   const tMul = ah === p ? 1 : (knobsFor(m, p.team, ah).tackle ?? 1);
   const baseChance = clamp(0.55 * p.info.tackle - (c.isGK ? 0.3 : 0), 0.1, 0.9);
   const chance = tMul === 1 ? baseChance : clamp(baseChance * tMul, 0.08, 0.9);
-  const won = m.rand() < chance;
-  if (won && isGeorgeRider(m, c)) {
-    throwGeorgeRider(m, c);                            // the horse takes the hit; the tackler recovers as from a miss
-    p.stun = 0.35;
-  } else if (won) {
+  if (m.rand() < chance) {
     const f = facingDir(p);
     m.ball.owner = null;
     m.ball.vel = { x: f.x * 4.5, y: 0, z: f.z * 4.5 };
@@ -880,7 +1301,7 @@ function carrierThink(m, p, dt, knobs) {
   const opts = [];
   const drib = dribbleOption(m, p);
   opts.push({ kind: 'dribble', v: drib.value * 0.95 + noise(), drib });
-  if (drib.space > 6 && oppD > 3.5 && p.knockCd <= 0) opts.push({ kind: 'knock', v: drib.value + 0.04 + noise(), drib });
+  if (m.gameplay !== 'arcade' && drib.space > 6 && oppD > 3.5 && p.knockCd <= 0) opts.push({ kind: 'knock', v: drib.value + 0.04 + noise(), drib });
   let sq = shotQuality(m, p);
   if (isJesusActive(m, p.team) && knobs.pray !== 'veryEasy' && p.pos.x * attackDir(p.team) > -2) sq = Math.max(sq, 0.85);
   // First-time finishes only for big chances; otherwise take a touch and look up first.
@@ -1039,6 +1460,20 @@ function planTeam(m, team, human) {
           z: clamp(owner.pos.z + u.z * boxRoom + side * 2.4, -HW + 1.5, HW - 1.5),
         };
       }
+    } else if (owner && owner.team !== team) {
+      // Angle onto the carrier's flank when closing in so AI tackles cleanly from outside the foul cone.
+      const dC = hyp(owner.pos.x - chaser.pos.x, owner.pos.z - chaser.pos.z);
+      const flank = 0.72 * Math.max(0.15, 1 - (kn.foulRisk ?? 0.06) * 1.8);
+      if (dC > 0.75 && dC < 3.6 && isInFoulCone(owner, chaser.pos)) {
+        const spC = hyp(owner.vel.x, owner.vel.z);
+        const cd = spC > 0.4 ? { x: owner.vel.x / spC, z: owner.vel.z / spC } : facingDir(owner);
+        const cross = (chaser.pos.x - owner.pos.x) * (-cd.z) + (chaser.pos.z - owner.pos.z) * cd.x;
+        const side = cross >= 0 ? 1 : -1;
+        target = {
+          x: clamp(target.x - cd.z * side * flank, -HL + 1, HL - 1),
+          z: clamp(target.z + cd.x * side * flank, -HW + 1, HW - 1),
+        };
+      }
     }
     plan.set(chaser, { role: 'chase', target }); free.delete(chaser);
   }
@@ -1145,9 +1580,11 @@ function aiThink(m, p, dt, human, plan) {
     const nearOwnBox = boxRoom > 0 && owner && hyp(owner.pos.x - ownGoal(p.team).x, owner.pos.z) < 18;
     const effPress = nearOwnBox ? press * 0.3 : press;
     const effSlide = nearOwnBox ? (knobs.slide ?? 0.8) * 0.2 : (knobs.slide ?? 0.8);
-    if (role.role === 'chase' && owner && owner.team !== p.team && dOwn < 1.8 && m.rand() < 5 * effPress * dt) tackle(m, p);
+    const foulRisk = knobs.foulRisk ?? 0.12;
+    const canTackleAngle = (c) => !isInFoulCone(c, p.pos) || m.rand() < foulRisk;
+    if (role.role === 'chase' && owner && owner.team !== p.team && dOwn < 1.8 && m.rand() < 5 * effPress * dt && canTackleAngle(owner)) tackle(m, p);
     else if (role.role === 'chase' && owner && owner.team !== p.team && !owner.isGK && dOwn > 2.2 && dOwn < 3.6
-      && m.rand() < effSlide * dt) slideTackle(m, p, { x: owner.pos.x + owner.vel.x * 0.25 - p.pos.x, z: owner.pos.z + owner.vel.z * 0.25 - p.pos.z });
+      && m.rand() < effSlide * dt && canTackleAngle(owner)) slideTackle(m, p, { x: owner.pos.x + owner.vel.x * 0.25 - p.pos.x, z: owner.pos.z + owner.vel.z * 0.25 - p.pos.z });
     return { x: t.x, z: t.z, sprint: (role.role === 'chase' && !dropOff) || (far && !dropOff) };
   }
   if (!owner || owner.team === p.team || role?.role === 'support') {
@@ -1201,7 +1638,38 @@ function knockTapDir(h, input, aim) {
 
 // One human side's actions this tick (h is that side's controlled priest, input its device).
 function humanActions(m, t, h, input, dt) {
+  if (m.gameplay === 'arcade') input = arcadeInput(m, h, input);   // A/B/C/D -> the actions below, by context
   const b = m.ball;
+  if (m.phase === 'setpiece' && m.setpiece) {
+    const sp = m.setpiece;
+    if (sp.kind === 'penalty') {
+      if (h === sp.taker && sp.state === 'aim') {
+        sp.aimCell = readPenaltyCell(input);
+        if (input.shootHeld || input.shootPressed) { m.chargings[t] = true; m.charges[t] = Math.min(1, m.charges[t] + dt / 0.9); }
+        if ((input.shootReleased || input.chipReleased) && m.chargings[t]) {
+          startPenaltyRunup(m, m.charges[t], m._stepInputs, m._stepHumans);
+        }
+        if (!input.shootHeld || input.shootReleased) { m.chargings[t] = false; m.charges[t] = 0; }
+      } else {
+        m.chargings[t] = false; m.charges[t] = 0;
+      }
+      return;
+    }
+    // Free kick: only the taker acts (pass / through / one-two / chip / shoot); no knock-ons or tackles.
+    if (h !== sp.taker) { m.chargings[t] = false; m.charges[t] = 0; return; }
+    const aim = input.aim ? input.aim : null;
+    if (input.throughPressed) { if (aim) throughToAim(m, h, aim); else throughPass(m, h, input.move); }
+    else if (input.oneTwoPressed) { if (aim) { if (passToAim(m, h, aim, 'onetwo')) h.oneTwoT = m.t + 2.5; } else oneTwo(m, h, input.move); }
+    else if (input.passPressed) { if (aim) passToAim(m, h, aim); else pass(m, h, input.move); }
+    if (input.shootHeld || input.shootPressed) { m.chargings[t] = true; m.charges[t] = Math.min(1, m.charges[t] + dt / 0.9); }
+    if ((input.shootReleased || input.chipReleased) && m.chargings[t] && b.owner === h) {
+      const aimZ = aim ? goalLineZ(m, h, aim) : null;
+      if (input.chipReleased) chip(m, h, Math.max(m.charges[t], aim ? 0.6 : 0), input.move.z, aimZ);
+      else shoot(m, h, m.charges[t], input.move.z, aimZ);
+    }
+    if (!input.shootHeld || input.shootReleased) { m.chargings[t] = false; m.charges[t] = 0; }
+    return;
+  }
   // human actions
   // The mouse aims independently of movement; without it, the movement keys or stick aim as before.
   const aim = h && input.aim ? input.aim : null;
@@ -1220,7 +1688,7 @@ function humanActions(m, t, h, input, dt) {
       const toGoal = hyp(attackDir(h.team) * HL - h.pos.x, h.pos.z);
       if (h.isGK && !input.chipReleased) punt(m, h, aimDir ?? input.move, m.charges[t]);
       else if (input.chipReleased) chip(m, h, Math.max(m.charges[t], aim ? 0.6 : 0), input.move.z, aimZ);   // a quick chip with aim gets a normal lob
-      else if (m.charges[t] < KNOCK_TAP.charge && toGoal > KNOCK_TAP.range) knockOn(m, h, knockTapDir(h, input, aim));   // a tap far out on any device: knock it on (or ignore while on cooldown)
+      else if (m.gameplay !== 'arcade' && m.charges[t] < KNOCK_TAP.charge && toGoal > KNOCK_TAP.range) knockOn(m, h, knockTapDir(h, input, aim));   // a tap far out on any device: knock it on (or ignore while on cooldown)
       else shoot(m, h, m.charges[t], input.move.z, aimZ);
     }
     if (!input.shootHeld || input.shootReleased) { m.chargings[t] = false; m.charges[t] = 0; }
@@ -1243,6 +1711,7 @@ function humanActions(m, t, h, input, dt) {
       slideTackle(m, h, dir);
     }
     else if (h && input.passPressed) tackleOrSlide(m, h, input.sprint);
+    else if (h && input.standTackle) tackle(m, h);       // arcade B off the ball: a standing tackle, never a slide
   }
 
   // A human keeper holding the ball: after 6 s his own logic releases it (opponents are standing off).
@@ -1412,16 +1881,19 @@ export function step(m, input, dt) {
     if (m.phaseT <= 0) kickoff(m, m.kickoffTeam);
     return;
   }
-  if (m.ball.owner) m.stats[m.ball.owner.team].possession += Math.min(dt, m.clock);
-  m.clock -= dt;
-  if (m.clock <= 0) { m.clock = 0; m.phase = 'over'; stopReferee(m, 'idle'); m.events.push({ type: 'fulltime' }); return; }
-
+  if (m.phase === 'foul') { stepFoul(m, dt); return; }
   // step(m, input, dt) for one player (team 0), or step(m, [input0, input1], dt) for two. A side with
   // no input (or an AI side) is played by the AI; with no input at all, all the priests use the same AI.
   const inputs = Array.isArray(input) ? input : [input, null];
   for (const t of [0, 1]) if (inputs[t] && !m.humanTeams[t]) setHumanTeam(m, t, true);
   const hs = [0, 1].map((t) => (inputs[t] ? m.humans[t] : null));
   m._stepHumans = hs;
+  m._stepInputs = inputs;
+  if (m.phase === 'setpiece') { stepSetpiece(m, inputs, hs, dt); return; }
+  if (m.ball.owner) m.stats[m.ball.owner.team].possession += Math.min(dt, m.clock);
+  m.clock -= dt;
+  if (m.clock <= 0) { m.clock = 0; m.phase = 'over'; stopReferee(m, 'idle'); m.events.push({ type: 'fulltime' }); return; }
+
   if (m.prayersEnabled) stepPrayers(m, inputs, hs, dt);
   for (const t of [0, 1]) {
     if (hs[t]) humanActions(m, t, hs[t], inputs[t], dt);
@@ -1477,6 +1949,7 @@ export function step(m, input, dt) {
     if (p !== hs[p.team]) {
       const aiSpeed = knobsFor(m, p.team, hs[p.team]).speed ?? 1;
       if (aiSpeed !== 1) top *= aiSpeed;
+      if (m.gameplay === 'arcade' && !hs[p.team]) top *= 1 - (ARCADE.cpuSlow[m.level] ?? 0);   // the CPU team only
     }
     if (b.owner === p) top *= 0.92;
     if (p.backpedal) top *= 0.6;
@@ -1489,7 +1962,8 @@ export function step(m, input, dt) {
     p.pos.x += p.vel.x * dt; p.pos.z += p.vel.z * dt;
     const sp = hyp(p.vel.x, p.vel.z);
     if (sp > 0.4) {
-      const turn = PLAYER.turnRate * (b.owner === p ? 1.3 : 1) * dt;
+      const turnMul = b.owner === p ? (m.gameplay === 'arcade' ? ARCADE.turnRateBoost : 1.3) : 1;
+      const turn = PLAYER.turnRate * turnMul * dt;
       p.facing += clamp(angleWrap(Math.atan2(p.vel.z, p.vel.x) - p.facing), -turn, turn);
     }
     const limX = HL - (p.isGK ? 0.6 : 0.5);
@@ -1546,10 +2020,11 @@ function triggerPrayerClash(m, atkTeam, defTeam, sx) {
 
 function stepBall(m, dt) {
   const b = m.ball, r = BALL.radius;
-  if (b.owner) {                                              // sticky dribble
+  if (b.owner) {                                              // sticky dribble (tighter in Arcade: no loss on turns)
     const p = b.owner, f = facingDir(p);
     const tx = p.pos.x + f.x * PLAYER.dribbleOffset, tz = p.pos.z + f.z * PLAYER.dribbleOffset;
-    const k = 1 - Math.exp(-25 * dt);
+    const follow = m.gameplay === 'arcade' ? ARCADE.dribbleFollow : 25;
+    const k = 1 - Math.exp(-follow * dt);
     b.pos.x += (tx - b.pos.x) * k; b.pos.z += (tz - b.pos.z) * k; b.pos.y = r;
     if (m.prayersEnabled && Math.abs(b.pos.x) > HL - r - 0.05 && Math.abs(b.pos.z) < GW - r) {
       const sx = Math.sign(b.pos.x);
@@ -1636,6 +2111,10 @@ function stepBall(m, dt) {
       }
     } else {                                                   // post, bar or end wall
       b.pos.x = sx * (HL - r); v.x = -v.x * BALL.wallBounce;
+      if (b.shot?.penalty && !b.shot.resolved) {
+        b.shot.resolved = true;
+        recordEvent(m, { type: 'penaltyResult', team: b.shot.team, scored: false });
+      }
       b.shot = null;
     }
   }
@@ -1675,6 +2154,30 @@ function keeperSave(m) {
   const b = m.ball;
   if (!b.shot || b.shot.rolled || b.shot.jesus || b.owner) return;
   const gk = m.players.find((q) => q.team !== b.shot.team && q.isGK);
+  // Penalty resolution: tunnel-proof check once the ball reaches the keeper's line!
+  if (b.shot.penalty) {
+    const dir = attackDir(b.shot.team);
+    const nearLine = (b.pos.x - gk.pos.x) * dir >= -1.4;
+    if (!nearLine) return;
+    b.shot.rolled = true;
+    const guessed = b.shot.keeperDive === b.shot.aimCell;
+    const ah = activeHuman(m, gk.team);
+    const gkSave = ah === gk ? 1 : (knobsFor(m, gk.team, ah).gkSave ?? 1);
+    const baseSave = (b.shot.charge ?? 0.5) > 0.78 ? 0.72 : 0.88;
+    const chance = guessed ? clamp(baseSave * (ah === gk ? 1 : clamp(gkSave, 0.75, 1.08)), 0.55, 0.92) : 0;
+    gk.anim = 'dive'; gk.actionT = 0.85; gk.moveKind = 'dive';
+    if (guessed && m.rand() < chance) {
+      b.shot.resolved = true;
+      const penTeam = b.shot.team;
+      const side = b.shot.keeperDive || (m.rand() < 0.5 ? -1 : 1);
+      b.vel.x = -b.vel.x * 0.28; b.vel.z = side * (6 + m.rand() * 5); b.vel.y = 2.6;
+      b.shot = null; b.lastTouch = gk;
+      gk.moveKind = 'parry';
+      recordEvent(m, { type: 'parry', team: gk.team, keeper: gk.info?.id ?? null });
+      recordEvent(m, { type: 'penaltyResult', team: penTeam, scored: false });
+    }
+    return;
+  }
   const d = hyp(b.pos.x - gk.pos.x, b.pos.z - gk.pos.z);
   if (d > 2.3 || b.pos.y > 2.7) return;
   if (b.shot.chip && b.vel.y > 0) return;                   // a lob still climbing over him can't be saved
@@ -1715,7 +2218,7 @@ const TRAP_S = 0.45;   // seconds to control a ball taken on the head or chest
 
 function pickups(m) {
   const b = m.ball;
-  if (b.owner || b.shot?.jesus || (b.clashDrop && b.clashHoldT > 0) || b.pos.y > 2.1 || m.phase !== 'play') return;
+  if (b.owner || b.shot?.jesus || (b.shot?.penalty && !b.shot.resolved) || (b.clashDrop && b.clashHoldT > 0) || b.pos.y > 2.1 || m.phase !== 'play') return;
   let best = null, bd = Infinity;
   for (const p of m.players) {
     if (b.clashDrop && (!p.isGK || p.team !== b.clashDef)) continue;
@@ -1772,6 +2275,10 @@ function scoreGoal(m, team) {
     }
   }
   for (const p of m.players) if (p.team === team) { p.anim = 'celebrate'; p.actionT = MATCH.celebrate; }
+  if (shot?.penalty && !shot.resolved) {
+    shot.resolved = true;
+    recordEvent(m, { type: 'penaltyResult', team, scored: true });
+  }
   const ev = { type: 'goal', team, fromShot };
   if (spectacular) ev.kind = 'spectacular';
   if (jesus) ev.jesus = true;

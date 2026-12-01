@@ -2,42 +2,78 @@ import assert from 'node:assert/strict';
 import { readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  GREEK_COMMENTATORS,
+  LANG_LABELS,
+  NARRATION_AUDIO_LANGS,
   NARRATION_CLIPS,
+  NARRATION_LANGS,
   PRIEST_CLIP_MAP,
   clipUrl,
   createNarrationEngine,
+  isGreekNarration,
+  pickGreekCommentator,
   resolveNarrationLang,
 } from '../src/narration.js';
+import { cameoAudioLang } from '../src/cameo-core.js';
 import { prayerBannerText } from '../src/prayer-apparition.js';
 import { prayerIdleCaption } from '../src/prayer-hud.js';
 import { createMatch, shoot, step } from '../src/sim.js';
 
-// 1. Language default resolution: Greek ('el') whenever unsaved/invalid regardless of browser language; saved choice wins.
-assert.equal(resolveNarrationLang(null, 'el-GR'), 'el');
-assert.equal(resolveNarrationLang(null, 'el'), 'el');
-assert.equal(resolveNarrationLang(null, 'en-GB'), 'el');
-assert.equal(resolveNarrationLang(null, 'de-DE'), 'el');
-assert.equal(resolveNarrationLang(undefined, 'en-US'), 'el');
-assert.equal(resolveNarrationLang('en', 'el-GR'), 'en');
-assert.equal(resolveNarrationLang('el', 'en-US'), 'el');
-assert.equal(resolveNarrationLang('off', 'el-GR'), 'off');
-assert.equal(resolveNarrationLang('invalid', 'en-US'), 'el');
+// 1. Language default resolution ('random') & narration.v2 -> narration.v3 migration.
+assert.deepEqual(NARRATION_LANGS, ['random', 'el', 'el-church', 'el-street', 'en', 'off']);
+assert.deepEqual(GREEK_COMMENTATORS, ['el', 'el-church', 'el-street']);
+assert.deepEqual(NARRATION_AUDIO_LANGS, ['el', 'el-church', 'el-street', 'en']);
+assert.equal(LANG_LABELS.random, 'Τυχαίος (Random)');
+assert.equal(LANG_LABELS.el, 'Ελληνικά — Αθλητικός');
+assert.equal(LANG_LABELS['el-church'], 'Ελληνικά — Εκκλησιαστικός');
+assert.equal(LANG_LABELS['el-street'], 'Ελληνικά — Του δρόμου');
 
-// Dramatic prayer banner text (EN & EL).
+assert.equal(resolveNarrationLang(null), 'random');
+assert.equal(resolveNarrationLang(undefined), 'random');
+assert.equal(resolveNarrationLang('invalid'), 'random');
+assert.equal(resolveNarrationLang('random'), 'random');
+assert.equal(resolveNarrationLang('el'), 'el');
+assert.equal(resolveNarrationLang('el-church'), 'el-church');
+assert.equal(resolveNarrationLang('el-street'), 'el-street');
+assert.equal(resolveNarrationLang('en'), 'en');
+assert.equal(resolveNarrationLang('off'), 'off');
+
+// Migration from narration.v2: saved 'en' and 'off' stay as is; legacy 'el' becomes 'random'; v3 wins if set.
+assert.equal(resolveNarrationLang(null, 'en'), 'en');
+assert.equal(resolveNarrationLang(null, 'off'), 'off');
+assert.equal(resolveNarrationLang(null, 'el'), 'random');
+assert.equal(resolveNarrationLang(null, 'invalid'), 'random');
+assert.equal(resolveNarrationLang('el', 'en'), 'el');
+assert.equal(resolveNarrationLang('el-church', 'el'), 'el-church');
+
+// Greek classification & cameo audio mapping across all Greek commentators + random.
+for (const l of ['random', 'el', 'el-church', 'el-street']) {
+  assert.equal(isGreekNarration(l), true, `${l} is Greek narration`);
+  assert.equal(cameoAudioLang(l), 'el', `${l} uses Greek cameo lines`);
+}
+assert.equal(isGreekNarration('en'), false);
+assert.equal(isGreekNarration('off'), false);
+assert.equal(cameoAudioLang('en'), 'en');
+
+// Dramatic prayer banner text (EN, EL, random, el-church, el-street).
 assert.equal(prayerBannerText('jesus', 'en'), 'Jesus is with you!');
 assert.equal(prayerBannerText('mary', 'en'), 'Mother Mary is with you!');
 assert.equal(prayerBannerText('george', 'en'), 'St George is with you!');
-assert.equal(prayerBannerText('jesus', 'el'), 'Ο Χριστός είναι μαζί σου!');
-assert.equal(prayerBannerText('mary', 'el'), 'Η Παναγία είναι μαζί σου!');
-assert.equal(prayerBannerText('george', 'el'), 'Ο Άγιος Γεώργιος είναι μαζί σου!');
 assert.equal(prayerBannerText('phanourios', 'en'), 'St Phanourios is with you!');
-assert.equal(prayerBannerText('phanourios', 'el'), 'Ο Άγιος Φανούριος είναι μαζί σου!');
+for (const greek of ['random', 'el', 'el-church', 'el-street']) {
+  assert.equal(prayerBannerText('jesus', greek), 'Ο Χριστός είναι μαζί σου!');
+  assert.equal(prayerBannerText('mary', greek), 'Η Παναγία είναι μαζί σου!');
+  assert.equal(prayerBannerText('george', greek), 'Ο Άγιος Γεώργιος είναι μαζί σου!');
+  assert.equal(prayerBannerText('phanourios', greek), 'Ο Άγιος Φανούριος είναι μαζί σου!');
+}
 
-// Idle human prayer caption copy (EN/EL, off->browser fallback, device hints, <=430px shortening, null for AI).
+// Idle human prayer caption copy (EN/EL/random/church/street, off->browser fallback, device hints, <=430px shortening, null for AI).
 assert.deepEqual(prayerIdleCaption('keyboard', 'en'), { title: 'Pray to receive a blessing', hint: 'hold R' });
 assert.deepEqual(prayerIdleCaption('gamepad', 'en'), { title: 'Pray to receive a blessing', hint: 'hold right stick ◀ / ▲ / ▶ / ▼' });
 assert.deepEqual(prayerIdleCaption('touch', 'en'), { title: 'Pray to receive a blessing', hint: 'hold Pray' });
-assert.deepEqual(prayerIdleCaption('keyboard', 'el'), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα R' });
+for (const greek of ['random', 'el', 'el-church', 'el-street']) {
+  assert.deepEqual(prayerIdleCaption('keyboard', greek), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα R' });
+}
 assert.deepEqual(prayerIdleCaption('gamepad', 'el'), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα δεξί μοχλό ◀ / ▲ / ▶ / ▼' });
 assert.deepEqual(prayerIdleCaption('touch', 'el'), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα Προσευχή' });
 assert.deepEqual(prayerIdleCaption('touch', 'en', { narrow: true }), { title: 'Pray for a blessing', hint: 'hold Pray' });
@@ -53,16 +89,16 @@ for (const icon of ['icon_christ.webp', 'icon_mary.webp', 'icon_george.webp', 'i
   assert.ok(sz > 4000 && sz <= 250 * 1024, `${icon} size ${sz} B must be <= 250 KB`);
 }
 
-// 2. Shipped MP3 inventory integrity & < 3 MB per language cap (all 79 EN + 79 EL clips shipped).
+// 2. Shipped MP3 inventory integrity & < 4 MB per language cap (all 94 clips shipped in en, el, el-church, el-street).
 const audioRoot = resolve(import.meta.dirname, '../assets/narration');
-for (const lang of ['en', 'el']) {
+for (const lang of NARRATION_AUDIO_LANGS) {
   const dir = resolve(audioRoot, lang);
   const files = readdirSync(dir).filter((f) => f.endsWith('.mp3'));
   for (const id of Object.values(PRIEST_CLIP_MAP)) {
     assert.ok(files.includes(`${id}.mp3`), `${lang}: missing shipped priest call-out ${id}.mp3`);
   }
   const totalBytes = files.reduce((sum, f) => sum + statSync(resolve(dir, f)).size, 0);
-  assert.ok(totalBytes < 3 * 1024 * 1024, `${lang}: shipped MP3s (${totalBytes} B) must stay under 3 MB`);
+  assert.ok(totalBytes < 4 * 1024 * 1024, `${lang}: shipped MP3s (${totalBytes} B) must stay under 4 MB`);
 
   const catalogIds = new Set();
   for (const [bucket, val] of Object.entries(NARRATION_CLIPS[lang])) {
@@ -70,7 +106,7 @@ for (const lang of ['en', 'el']) {
     else if (val && typeof val === 'object') Object.values(val).forEach((id) => catalogIds.add(id));
   }
   assert.equal(catalogIds.size, files.length, `${lang}: catalog count (${catalogIds.size}) matches shipped files (${files.length})`);
-  assert.equal(files.length, 79, `${lang}: expected 79 shipped clips`);
+  assert.equal(files.length, 94, `${lang}: expected 94 shipped clips`);
   for (const id of catalogIds) {
     assert.ok(files.includes(`${id}.mp3`), `${lang}: missing shipped file for ${id}`);
     assert.equal(clipUrl(lang, id), `assets/narration/${lang}/${id}.mp3`);
@@ -533,4 +569,100 @@ function makeHarness({ lang = 'en', enabled = true, random = () => 0, catalog = 
   }
 }
 
-console.log('All narration queue, priority, cooldown, ducking, kit/mode, Off, call-out, caption, and inventory tests passed.');
+// 9. Task R3: fouls, free kicks, and penalties (awarded, scored, saved + same-frame goal/save deduplication).
+{
+  for (const lang of NARRATION_AUDIO_LANGS) {
+    for (const bucket of ['foul', 'free_kick', 'penalty_awarded', 'penalty_scored', 'penalty_saved']) {
+      assert.equal(NARRATION_CLIPS[lang][bucket].length, 3, `${lang}.${bucket} has 3 variants`);
+    }
+  }
+  const f = makeHarness({ lang: 'en', random: () => 0 });
+  f.engine.handleEvents([{ type: 'foul', team: 1, penalty: false }]);
+  assert.equal(f.played[0].category, 'foul');
+  assert.ok(NARRATION_CLIPS.en.foul.includes(f.played[0].clipId));
+  f.advance(1.5);
+  f.finish();
+
+  f.advance(1.0);
+  f.engine.handleEvents([{ type: 'setpiece', kind: 'free', team: 0 }]);
+  assert.equal(f.played[1].category, 'free_kick');
+  f.advance(1.5);
+  f.finish();
+
+  // Penalty awarded cuts in at priority 5.
+  f.engine.handleEvents([{ type: 'foul', team: 1, penalty: true }]);
+  assert.equal(f.played[2].category, 'penalty_awarded');
+  f.advance(1.5);
+  f.finish();
+
+  // Penalty scored deduplicates simultaneous generic goal event.
+  f.engine.handleEvents([
+    { type: 'goal', team: 0, scorer: 'nikolai' },
+    { type: 'penaltyResult', team: 0, scored: true },
+  ], { teams: [{ id: 'gold' }, { id: 'blue' }] });
+  assert.equal(f.played[3].category, 'penalty_scored');
+  assert.equal(f.played.length, 4);
+  f.advance(2.0);
+  f.finish();
+
+  // Penalty saved deduplicates simultaneous generic parry/catch event.
+  f.engine.handleEvents([
+    { type: 'parry', team: 1, keeper: 'luka' },
+    { type: 'penaltyResult', team: 0, scored: false },
+  ]);
+  assert.equal(f.played[4].category, 'penalty_saved');
+  assert.equal(f.played.length, 5);
+}
+
+// 10. Task N2: 'random' picks one Greek commentator per match (never mixes mid-match), re-rolls on resetMatch(),
+// and supports switching directly to el / el-church / el-street.
+{
+  assert.equal(pickGreekCommentator(() => 0.0), 'el');
+  assert.equal(pickGreekCommentator(() => 0.4), 'el-church');
+  assert.equal(pickGreekCommentator(() => 0.8), 'el-street');
+
+  const rolls = [0.4, 0.0, 0.2, 0.8, 0.1, 0.9, 0.85];
+  let idx = 0;
+  const r = makeHarness({ lang: 'random', random: () => rolls[idx++ % rolls.length] });
+  assert.equal(r.engine.prefLang, 'random');
+  assert.equal(r.engine.lang, 'el-church', 'initial random pick chooses el-church');
+  const teams = [{ id: 'gold' }, { id: 'blue' }];
+
+  // Play several events within the same match: every clip must come from 'el-church' (never mixed).
+  r.engine.handleEvents([{ type: 'kickoff', team: 0 }], { teams });
+  r.advance(2); r.finish();
+  r.engine.handleEvents([{ type: 'foul', team: 1, penalty: false }], { teams });
+  r.advance(2); r.finish();
+  r.engine.handleEvents([{ type: 'goal', team: 0 }], { teams });
+  r.advance(2); r.finish();
+  r.engine.handleEvents([{ type: 'fulltime' }], { match: { score: [1, 0] }, teams });
+  r.advance(2); r.finish();
+
+  assert.equal(r.played.length, 4);
+  assert.ok(r.played.every((p) => p.lang === 'el-church'), 'single match never mixes commentators');
+
+  // Rematch (resetMatch) re-picks from the three Greek commentators.
+  const fixedNext = makeHarness({ lang: 'random', random: () => 0.0 });
+  assert.equal(fixedNext.engine.lang, 'el');
+  let seq = 0;
+  const rematch = makeHarness({
+    lang: 'random',
+    random: () => (seq++ === 0 ? 0.0 : 0.85),
+  });
+  assert.equal(rematch.engine.lang, 'el');
+  rematch.engine.resetMatch();
+  assert.equal(rematch.engine.lang, 'el-street', 'resetMatch can pick a different Greek commentator for rematch');
+  rematch.engine.handleEvents([{ type: 'kickoff', team: 0 }], { teams });
+  assert.equal(rematch.played[0].lang, 'el-street');
+
+  // Specific selection mid-match stops current speech and switches commentator cleanly.
+  rematch.engine.setLang('el-church');
+  assert.equal(rematch.engine.prefLang, 'el-church');
+  assert.equal(rematch.engine.lang, 'el-church');
+  assert.equal(rematch.activeCount, 0, 'switching commentator stops active clip');
+  rematch.advance(6);
+  rematch.engine.handleEvents([{ type: 'goal', team: 1 }], { teams });
+  assert.equal(rematch.played[1].lang, 'el-church');
+}
+
+console.log('All narration queue, priority, cooldown, ducking, kit/mode, Off, call-out, caption, random/migration, and inventory tests passed.');

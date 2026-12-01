@@ -21,20 +21,14 @@ const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (u) => 1 - (1 - u) ** 3;
 const easeInCubic = (u) => u * u * u;
 
-import { uiLanguageForNarration } from './narration.js';
+import { bilingual, uiLanguageForNarration } from './narration.js';
 
 export function prayerBannerText(kind, langPref = 'en') {
   const lang = uiLanguageForNarration(langPref);
-  if (kind === 'mary') {
-    return lang === 'el' ? 'Η Παναγία είναι μαζί σου!' : 'Mother Mary is with you!';
-  }
-  if (kind === 'george') {
-    return lang === 'el' ? 'Ο Άγιος Γεώργιος είναι μαζί σου!' : 'St George is with you!';
-  }
-  if (kind === 'phanourios') {
-    return lang === 'el' ? 'Ο Άγιος Φανούριος είναι μαζί σου!' : 'St Phanourios is with you!';
-  }
-  return lang === 'el' ? 'Ο Χριστός είναι μαζί σου!' : 'Jesus is with you!';
+  if (kind === 'mary') return bilingual(lang, 'Mother Mary is with you!', 'Η Παναγία είναι μαζί σου!');
+  if (kind === 'george') return bilingual(lang, 'St George is with you!', 'Ο Άγιος Γεώργιος είναι μαζί σου!');
+  if (kind === 'phanourios') return bilingual(lang, 'St Phanourios is with you!', 'Ο Άγιος Φανούριος είναι μαζί σου!');
+  return bilingual(lang, 'Jesus is with you!', 'Ο Χριστός είναι μαζί σου!');
 }
 
 export function createPrayerApparition(root) {

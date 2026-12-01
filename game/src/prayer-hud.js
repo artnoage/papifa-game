@@ -118,18 +118,19 @@ function buildHandCrossSvg(team) {
 </svg>`;
 }
 
-import { uiLanguageForNarration } from './narration.js';
+import { bilingual, uiLanguageForNarration } from './narration.js';
 
 export function prayerIdleCaption(deviceType, langPref = 'en', { narrow = false, browserLang } = {}) {
   if (!deviceType) return null;
-  const lang = uiLanguageForNarration(langPref, browserLang);
-  const title = lang === 'el'
-    ? (narrow ? 'Προσευχή για ευλογία' : 'Προσευχήσου για να λάβεις ευλογία')
-    : (narrow ? 'Pray for a blessing' : 'Pray to receive a blessing');
+  // On a narrow screen there is room for English only.
+  // The Greek goes on a second line (the caption is next to the score; side by side it would run into it).
+  const lang = narrow ? 'en' : uiLanguageForNarration(langPref, browserLang);
+  const two = (en, el) => bilingual(lang, en, el).replace(' · ', '\n');
+  const title = narrow ? 'Pray for a blessing' : two('Pray to receive a blessing', 'Προσευχήσου για ευλογία');
   let hint = '';
-  if (deviceType === 'keyboard') hint = lang === 'el' ? 'κράτα R' : 'hold R';
-  else if (deviceType === 'gamepad') hint = lang === 'el' ? 'κράτα δεξί μοχλό ◀ / ▲ / ▶ / ▼' : 'hold right stick ◀ / ▲ / ▶ / ▼';
-  else if (deviceType === 'touch') hint = lang === 'el' ? 'κράτα Προσευχή' : 'hold Pray';
+  if (deviceType === 'keyboard') hint = two('hold R', 'κράτα R');
+  else if (deviceType === 'gamepad') hint = 'hold right stick ◀ / ▲ / ▶ / ▼';
+  else if (deviceType === 'touch') hint = two('hold Pray', 'κράτα Προσευχή');
   return hint ? { title, hint } : null;
 }
 

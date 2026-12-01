@@ -130,7 +130,7 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
   assert.ok(copyCheck.helpText.includes('hold R, 1 / 2 / 3') && copyCheck.helpText.includes('hold right stick'), 'Bottom hints list Pray');
 
   // Idle state (Release 2.1): both emblems visible at full size (~0.85 opacity, empty bar); human side shows EN/EL caption, AI side does not.
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'en')`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'en')`);
   await advance(17, 2);
   const idleCheck = await evaluate(`(() => {
     const e0 = document.querySelector('#prayer-0 .prayer-emblem');
@@ -164,16 +164,16 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
   await shot('desktop-idle');
 
   // Verify Greek idle caption when narration is EL, then restore EN.
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'el')`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'el')`);
   await advance(17, 2);
   const idleEl = await evaluate(`({
     title: document.querySelector('#prayer-0 .prayer-caption-title').textContent,
     hint: document.querySelector('#prayer-0 .prayer-caption-hint').textContent,
   })`);
-  assert.equal(idleEl.title, 'Προσευχήσου για να λάβεις ευλογία');
-  assert.equal(idleEl.hint, 'κράτα R');
+  assert.equal(idleEl.title, 'Pray to receive a blessing\nΠροσευχήσου για ευλογία');
+  assert.equal(idleEl.hint, 'hold R\nκράτα R');
   await assertClearance('desktop-idle-el', 105);
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'en')`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'en')`);
   await advance(17, 2);
 
   // Hold R -> charging immediately (~1.0 s hold) -> crossbar fills, idle caption hides.
@@ -373,7 +373,7 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
 
   // Verify Greek clash banner text when narration.v2 = 'el'.
   await evaluate(`(async () => {
-    localStorage.setItem('papifa.narration.v2', 'el');
+    localStorage.setItem('papifa.narration.v3', 'el');
     const { choosePrayer, shoot } = await import('./src/sim.js');
     const h = testMatch.human;
     h.pos = { x: 20, z: 0 }; h.vel = { x: 0, z: 0 }; h.facing = 0;
@@ -390,8 +390,8 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
     const txt = await evaluate('document.querySelector("#banner").textContent');
     if (txt.includes('αγαπημένο')) { clashBannerEl = txt; break; }
   }
-  assert.equal(clashBannerEl, 'Ο καθένας είναι το αγαπημένο παιδί του Θεού!', `clash banner EL: ${clashBannerEl}`);
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'en')`);
+  assert.equal(clashBannerEl, "Everyone is God's favorite child · Ο καθένας είναι το αγαπημένο παιδί του Θεού!", `clash banner EL: ${clashBannerEl}`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'en')`);
 
   // ---------- 2b. St George on Horseback: Digit3 -> Byzantine icon + mounted white horse gallop + a tackle only knocks the horse away ----------
   await evaluate(`(() => {
@@ -542,7 +542,7 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
   await shot('desktop-phanourios-active');
   await shotEmblem('emblem-phanourios', '#prayer-0');
   await evaluate(`delete window.__phanHold; delete window.__phanDbg`);
-  await evaluate(`localStorage.removeItem('papifa.narration.v2')`);
+  await evaluate(`localStorage.removeItem('papifa.narration.v3')`);
 
   // Desktop spent state: both emblems stay visible, greyed/desaturated (~0.5 opacity), caption hidden.
   await evaluate(`(() => {
@@ -659,7 +659,7 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
 
   // Verify Local 2P idle clearance at 320x568 with BOTH human captions + emblems visible!
   await screen(320, 568, true);
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'en'); window.dispatchEvent(new Event('resize'))`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'en'); window.dispatchEvent(new Event('resize'))`);
   await advance(17, 4);
   const l2pIdle = await evaluate(`({
     c0Hidden: document.querySelector('#prayer-0 .prayer-caption').hidden,
@@ -743,7 +743,7 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
   await waitForKickoff();
   await send('Debugger.enable');
   await observeGameCall(send, 'sim', 'step', '(window.testMatch = m, false)');
-  await evaluate(`localStorage.setItem('papifa.narration.v2', 'en')`);
+  await evaluate(`localStorage.setItem('papifa.narration.v3', 'en')`);
   await advance(17, 4);
 
   // Touch idle at 390x844, 430x932, and 320x568 (shortened "Pray for a blessing" + "hold Pray", both emblems visible, clears shot meter).
@@ -926,7 +926,7 @@ export async function runPrayerPlaytest({ url, out, send, evaluate, shot }) {
   assert.equal(touchSpent.capHidden, true);
   await assertClearance('touch-390-spent', 72);
   await shot('touch-390-spent');
-  await evaluate(`localStorage.removeItem('papifa.narration.v2')`);
+  await evaluate(`localStorage.removeItem('papifa.narration.v3')`);
 
   // ---------- 5. ?prayer=george URL test switch: kicks off directly on the white horse with remaining = 2 ----------
   await send('Debugger.disable');

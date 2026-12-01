@@ -7,10 +7,10 @@ export const GREEK_COMMENTATORS = ['el', 'el-church', 'el-street'];
 export const NARRATION_AUDIO_LANGS = ['el', 'el-church', 'el-street', 'en'];
 export const NARRATION_LANGS = ['random', 'el', 'el-church', 'el-street', 'en', 'off'];
 export const LANG_LABELS = {
-  random: 'Τυχαίος (Random)',
-  el: 'Ελληνικά — Αθλητικός',
-  'el-church': 'Ελληνικά — Εκκλησιαστικός',
-  'el-street': 'Ελληνικά — Του δρόμου',
+  random: 'Random Greek commentator',
+  el: 'Greek: Sports (Αθλητικός)',
+  'el-church': 'Greek: Church (Εκκλησιαστικός)',
+  'el-street': 'Greek: Street (Του δρόμου)',
   en: 'English',
   off: 'Off',
 };
@@ -132,11 +132,19 @@ export function isGreekNarration(lang) {
 }
 
 // Resolve UI copy language ('el' | 'en') from a narration preference; 'off' falls back to browser locale.
+// Language of on-screen text (banners, prayer captions). English for everyone, plus Greek next to it ('both')
+// when the player picked a specific Greek commentator or the browser is Greek. Random alone does not make
+// the text Greek: itch.io and other players worldwide get Random by default.
 export function uiLanguageForNarration(langPref = 'random', browserLang) {
-  if (isGreekNarration(langPref)) return 'el';
   if (langPref === 'en') return 'en';
+  if (GREEK_COMMENTATORS.includes(langPref)) return 'both';
   const nav = typeof browserLang === 'string' ? browserLang : (globalThis.navigator?.language || '');
-  return nav.toLowerCase().startsWith('el') ? 'el' : 'en';
+  return nav.toLowerCase().startsWith('el') ? 'both' : 'en';
+}
+
+/** English text, or English and Greek side by side when lang is 'both'. */
+export function bilingual(lang, en, el) {
+  return lang === 'both' ? `${en} · ${el}` : en;
 }
 
 export function pickGreekCommentator(random = Math.random) {

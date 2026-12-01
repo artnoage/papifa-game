@@ -12,7 +12,7 @@ import { createTouchControls } from './touch.js';
 import { resolveLevel, teamsForKit } from './config.js';
 import { readPreference, savePreference } from './preferences.js';
 import { initAudio, narrationVolume, playEvents, setNarrationVolume } from './audio.js';
-import { createMatchNarration, narrationLang, setNarrationLang, uiLanguageForNarration } from './narration.js';
+import { bilingual, createMatchNarration, narrationLang, setNarrationLang, uiLanguageForNarration } from './narration.js';
 import { showResults } from './results.js';
 import { FIELDS } from './fields.js';
 import { MATCH } from './config.js';
@@ -238,8 +238,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   }
 
   function clashBannerText() {
-    const lang = uiLanguageForNarration(narrationLang());
-    return lang === 'el' ? 'Ο καθένας είναι το αγαπημένο παιδί του Θεού!' : "Everyone is God's favorite child";
+    return bilingual(uiLanguageForNarration(narrationLang()), "Everyone is God's favorite child", 'Ο καθένας είναι το αγαπημένο παιδί του Θεού!');
   }
 
   let bannerQueue = [];

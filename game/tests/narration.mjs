@@ -16,6 +16,7 @@ import {
 } from '../src/narration.js';
 import { cameoAudioLang } from '../src/cameo-core.js';
 import { prayerBannerText } from '../src/prayer-apparition.js';
+import { uiLanguageForNarration } from '../src/narration.js';
 import { prayerIdleCaption } from '../src/prayer-hud.js';
 import { createMatch, shoot, step } from '../src/sim.js';
 
@@ -23,10 +24,10 @@ import { createMatch, shoot, step } from '../src/sim.js';
 assert.deepEqual(NARRATION_LANGS, ['random', 'el', 'el-church', 'el-street', 'en', 'off']);
 assert.deepEqual(GREEK_COMMENTATORS, ['el', 'el-church', 'el-street']);
 assert.deepEqual(NARRATION_AUDIO_LANGS, ['el', 'el-church', 'el-street', 'en']);
-assert.equal(LANG_LABELS.random, 'Τυχαίος (Random)');
-assert.equal(LANG_LABELS.el, 'Ελληνικά — Αθλητικός');
-assert.equal(LANG_LABELS['el-church'], 'Ελληνικά — Εκκλησιαστικός');
-assert.equal(LANG_LABELS['el-street'], 'Ελληνικά — Του δρόμου');
+assert.equal(LANG_LABELS.random, 'Random Greek commentator');
+assert.equal(LANG_LABELS.el, 'Greek: Sports (Αθλητικός)');
+assert.equal(LANG_LABELS['el-church'], 'Greek: Church (Εκκλησιαστικός)');
+assert.equal(LANG_LABELS['el-street'], 'Greek: Street (Του δρόμου)');
 
 assert.equal(resolveNarrationLang(null), 'random');
 assert.equal(resolveNarrationLang(undefined), 'random');
@@ -55,30 +56,35 @@ assert.equal(isGreekNarration('en'), false);
 assert.equal(isGreekNarration('off'), false);
 assert.equal(cameoAudioLang('en'), 'en');
 
-// Dramatic prayer banner text (EN, EL, random, el-church, el-street).
+// On-screen text is English for everyone; a chosen Greek commentator or a Greek browser adds Greek beside it.
 assert.equal(prayerBannerText('jesus', 'en'), 'Jesus is with you!');
 assert.equal(prayerBannerText('mary', 'en'), 'Mother Mary is with you!');
 assert.equal(prayerBannerText('george', 'en'), 'St George is with you!');
 assert.equal(prayerBannerText('phanourios', 'en'), 'St Phanourios is with you!');
-for (const greek of ['random', 'el', 'el-church', 'el-street']) {
-  assert.equal(prayerBannerText('jesus', greek), 'Ο Χριστός είναι μαζί σου!');
-  assert.equal(prayerBannerText('mary', greek), 'Η Παναγία είναι μαζί σου!');
-  assert.equal(prayerBannerText('george', greek), 'Ο Άγιος Γεώργιος είναι μαζί σου!');
-  assert.equal(prayerBannerText('phanourios', greek), 'Ο Άγιος Φανούριος είναι μαζί σου!');
+for (const greek of ['el', 'el-church', 'el-street']) {
+  assert.equal(prayerBannerText('jesus', greek), 'Jesus is with you! · Ο Χριστός είναι μαζί σου!');
+  assert.equal(prayerBannerText('mary', greek), 'Mother Mary is with you! · Η Παναγία είναι μαζί σου!');
+  assert.equal(prayerBannerText('george', greek), 'St George is with you! · Ο Άγιος Γεώργιος είναι μαζί σου!');
+  assert.equal(prayerBannerText('phanourios', greek), 'St Phanourios is with you! · Ο Άγιος Φανούριος είναι μαζί σου!');
 }
+assert.equal(uiLanguageForNarration('random', 'en-US'), 'en', 'Random alone keeps the text English');
+assert.equal(uiLanguageForNarration('random', 'el-GR'), 'both');
+assert.equal(uiLanguageForNarration('en', 'el-GR'), 'en');
+assert.equal(uiLanguageForNarration('el-street', 'en-US'), 'both');
 
-// Idle human prayer caption copy (EN/EL/random/church/street, off->browser fallback, device hints, <=430px shortening, null for AI).
+// Idle human prayer caption (device hints, narrow screens English only, null for AI).
 assert.deepEqual(prayerIdleCaption('keyboard', 'en'), { title: 'Pray to receive a blessing', hint: 'hold R' });
 assert.deepEqual(prayerIdleCaption('gamepad', 'en'), { title: 'Pray to receive a blessing', hint: 'hold right stick ◀ / ▲ / ▶ / ▼' });
 assert.deepEqual(prayerIdleCaption('touch', 'en'), { title: 'Pray to receive a blessing', hint: 'hold Pray' });
-for (const greek of ['random', 'el', 'el-church', 'el-street']) {
-  assert.deepEqual(prayerIdleCaption('keyboard', greek), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα R' });
+assert.deepEqual(prayerIdleCaption('keyboard', 'random', { browserLang: 'en-US' }), { title: 'Pray to receive a blessing', hint: 'hold R' });
+for (const greek of ['el', 'el-church', 'el-street']) {
+  assert.deepEqual(prayerIdleCaption('keyboard', greek), { title: 'Pray to receive a blessing\nΠροσευχήσου για ευλογία', hint: 'hold R\nκράτα R' });
 }
-assert.deepEqual(prayerIdleCaption('gamepad', 'el'), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα δεξί μοχλό ◀ / ▲ / ▶ / ▼' });
-assert.deepEqual(prayerIdleCaption('touch', 'el'), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα Προσευχή' });
+assert.deepEqual(prayerIdleCaption('gamepad', 'el'), { title: 'Pray to receive a blessing\nΠροσευχήσου για ευλογία', hint: 'hold right stick ◀ / ▲ / ▶ / ▼' });
+assert.deepEqual(prayerIdleCaption('touch', 'el'), { title: 'Pray to receive a blessing\nΠροσευχήσου για ευλογία', hint: 'hold Pray\nκράτα Προσευχή' });
 assert.deepEqual(prayerIdleCaption('touch', 'en', { narrow: true }), { title: 'Pray for a blessing', hint: 'hold Pray' });
-assert.deepEqual(prayerIdleCaption('touch', 'el', { narrow: true }), { title: 'Προσευχή για ευλογία', hint: 'κράτα Προσευχή' });
-assert.deepEqual(prayerIdleCaption('keyboard', 'off', { browserLang: 'el-GR' }), { title: 'Προσευχήσου για να λάβεις ευλογία', hint: 'κράτα R' });
+assert.deepEqual(prayerIdleCaption('touch', 'el', { narrow: true }), { title: 'Pray for a blessing', hint: 'hold Pray' });
+assert.deepEqual(prayerIdleCaption('keyboard', 'off', { browserLang: 'el-GR' }), { title: 'Pray to receive a blessing\nΠροσευχήσου για ευλογία', hint: 'hold R\nκράτα R' });
 assert.deepEqual(prayerIdleCaption('keyboard', 'off', { browserLang: 'en-US' }), { title: 'Pray to receive a blessing', hint: 'hold R' });
 assert.equal(prayerIdleCaption(null, 'en'), null);
 

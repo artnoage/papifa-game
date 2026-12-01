@@ -37,8 +37,8 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
   const menuFetched = await evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('assets/narration/')).length");
   assert.equal(menuFetched, 0, 'No narration audio may be fetched before kickoff');
 
-  // Default narration language is Random ('Τυχαίος (Random)') listed first; saved English choice persists across reload.
-  assert.equal(await evaluate("document.querySelector('#narration-state').textContent"), 'Τυχαίος (Random)', 'Random Greek narration is default');
+  // Default narration language is Random ('Random Greek commentator') listed first; saved English choice persists across reload.
+  assert.equal(await evaluate("document.querySelector('#narration-state').textContent"), 'Random Greek commentator', 'Random Greek narration is default');
   // Open Narration settings page, verify order, controls & persistence.
   await evaluate("document.querySelector('#menu-narration').click()");
   await waitFor("document.querySelector('#front')?.dataset.page === 'narration'");

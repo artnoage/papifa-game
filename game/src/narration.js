@@ -533,9 +533,10 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
   const prefetchedLangs = new Set();
   let matchStarted = false;
   let prefetchRunId = 0;
+  let disposed = false;
 
   async function loadBuffer(lang, clipId) {
-    if (lang === 'off') return null;
+    if (disposed || lang === 'off') return null;
     const key = `${lang}/${clipId}`;
     if (buffers.has(key)) return buffers.get(key);
     if (inflight.has(key)) return inflight.get(key);
@@ -544,12 +545,14 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
       try {
         startAudio();
         const ctx = getAudioContext();
-        if (!ctx) return null;
+        if (!ctx || disposed) return null;
         fetchedUrls.add(url);
         const res = await fetch(url);
-        if (!res.ok) return null;
+        if (!res.ok || disposed) return null;
         const ab = await res.arrayBuffer();
+        if (disposed) return null;
         const buf = await ctx.decodeAudioData(ab);
+        if (disposed) return null;
         buffers.set(key, buf);
         return buf;
       } catch {
@@ -579,7 +582,7 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
     // Lazy low-concurrency fetch waves so kickoff and frame pacing stay smooth.
     const WAVE = 3;
     for (let i = 0; i < ids.length; i += WAVE) {
-      if (myRun !== prefetchRunId || engine.lang !== lang) {
+      if (disposed || myRun !== prefetchRunId || engine.lang !== lang) {
         prefetchedLangs.delete(lang);
         return;
       }
@@ -669,10 +672,16 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
       engine.stop();
     },
     dispose() {
+      disposed = true;
       engine.stop();
       prefetchRunId++;
       unsubLang();
       unsubAudio();
+      buffers.clear();
+      inflight.clear();
+      fetchedUrls.clear();
+      prefetchedLangs.clear();
+      if (lastBrowserNarration === api) lastBrowserNarration = null;
     },
     getStats() {
       return {

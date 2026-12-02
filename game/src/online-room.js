@@ -55,7 +55,7 @@ async function copyText(text, button, fallbackInput) {
 // Unified invite-code online lobby (all builds).
 // Builds configured with a relay silently fall back to the relay if direct WebRTC does not open within ~6.5 s
 // or drops mid-match, with no visible difference to players. Builds without a relay are direct-only.
-export function createRoomLobby(getSetup, startMatch) {
+export function createRoomLobby(getSetup, startMatch, onLeaveToMenu = null) {
   const el = (id) => document.getElementById(id);
   const hostPanel = el('invite-host');
   const guestPanel = el('invite-guest');
@@ -553,7 +553,11 @@ export function createRoomLobby(getSetup, startMatch) {
   retry.addEventListener('click', () => {
     if (getConfiguredRelay()) startSilentRelayFallback(attemptId);
   });
-  el('leave-room').addEventListener('click', () => { leave(); location.reload(); });
+  el('leave-room').addEventListener('click', () => {
+    leave();
+    if (onLeaveToMenu) onLeaveToMenu();
+    else location.reload();
+  });
   addEventListener('pagehide', leave);
   return { open, leave };
 }

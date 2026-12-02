@@ -21,7 +21,11 @@ import { createTutorialUi } from './tutorial-ui.js';
 
 const $ = (id) => document.getElementById(id);
 
-export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', devices = [defaultControlDevice()], online = null, kit, level, tutorial = false } = {}, buildVenue) {
+export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', devices = [defaultControlDevice()], online = null, kit, level, tutorial = false, onReturnToMenu = null } = {}, buildVenue) {
+  const matchAc = new AbortController();
+  const { signal: matchSignal } = matchAc;
+  let rafId = 0;
+  let closed = false;
   gameplay = gameplay === 'arcade' && !tutorial ? 'arcade' : 'sim';   // the tutorial teaches Simulation
   const params = new URLSearchParams(location.search);
   const netDebug = params.getAll('net').some(v => v.split(',').includes('debug'));
@@ -89,11 +93,60 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   // Gamepad tutorial: scripted demos, then the player's turn, one control at a time (clock frozen, no cameos or narration).
   $('match-shell').classList.toggle('tutorial', !!tutorial);
   $('quit-tutorial').hidden = !tutorial;
+  if ($('quit-match')) $('quit-match').hidden = Boolean(tutorial);
   const tutorialUi = tutorial ? createTutorialUi($('match-shell'), { padIndex: devices[0]?.index ?? 0 }) : null;
   const tutor = tutorial ? createTutorialRunner() : null;
-  const leaveTutorial = () => location.reload();
-  tutorialUi?.onMenu(leaveTutorial);
-  $('quit-tutorial').addEventListener('click', leaveTutorial);
+  function teardownMatch() {
+    if (closed) return;
+    closed = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    matchAc.abort();
+    if (pauseMenu.open) pauseMenu.close();
+    help.open = false;
+    results.hidden = true;
+    results.querySelector('tbody')?.replaceChildren();
+    const guideOwner = $('guide-owner');
+    if (guideOwner) {
+      guideOwner.hidden = true;
+      const sel = guideOwner.querySelector('select');
+      if (sel) { sel.replaceChildren(); sel.onchange = null; }
+    }
+    const helpBar = $('help');
+    if (helpBar) {
+      while (helpBar.children.length > 1) helpBar.lastElementChild.remove();
+    }
+    $('replay').hidden = true;
+    intro.hidden = true;
+    $('network-status').hidden = true;
+    $('banner').textContent = '';
+    $('banner').classList.remove('clash-banner', 'own-goal-banner');
+    signal.hidden = true;
+    pauseButton.textContent = 'Pause';
+    $('change-level').hidden = false;
+    $('rematch-button').hidden = false;
+    $('skip-intro').hidden = false;
+    $('match-shell').classList.remove('tutorial');
+    narration.dispose();
+    cameo.dispose();
+    prayerApparition.dispose();
+    prayerHud.dispose();
+    setpieceHud.dispose();
+    tutorialUi?.destroy();
+    touch?.dispose();
+    owners.forEach(({ control }) => control.dispose());
+    view.dispose();
+    online?.dispose?.();
+  }
+  const quitToMenu = () => {
+    teardownMatch();
+    if (onReturnToMenu) onReturnToMenu();
+    else location.reload();
+  };
+  tutorialUi?.onMenu(quitToMenu);
+  $('quit-tutorial').addEventListener('click', quitToMenu, { signal: matchSignal });
+  $('quit-match')?.addEventListener('click', quitToMenu, { signal: matchSignal });
+  $('results-menu')?.addEventListener('click', quitToMenu, { signal: matchSignal });
   let tutorInput = null;
   const resetInputs = () => owners.forEach(({ control }) => control.reset());
   function clearActions() {
@@ -118,11 +171,11 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   $('pause-narration-lang')?.addEventListener('change', event => {
     setNarrationLang(event.target.value);
     syncPauseNarration();
-  });
+  }, { signal: matchSignal });
   $('pause-narration-vol')?.addEventListener('input', event => {
     setNarrationVolume(Number(event.target.value) / 100);
     syncPauseNarration();
-  });
+  }, { signal: matchSignal });
 
   function chooseLevel(level) {
     setDifficulty(match, level);
@@ -157,22 +210,22 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     }
   }
   let guestPauseRequest = false;
-  pauseButton.addEventListener('click', () => { if (guest) guestPauseRequest = true; else setPaused(true); });
-  $('change-level').addEventListener('click', () => setPaused(true));
-  $('rematch-button').addEventListener('click', rematch);
+  pauseButton.addEventListener('click', () => { if (guest) guestPauseRequest = true; else setPaused(true); }, { signal: matchSignal });
+  $('change-level').addEventListener('click', () => setPaused(true), { signal: matchSignal });
+  $('rematch-button').addEventListener('click', rematch, { signal: matchSignal });
   results.addEventListener('keydown', event => {
     if (event.code === 'Space' || event.code === 'Enter') event.stopPropagation();
-  });
+  }, { signal: matchSignal });
   pauseButton.addEventListener('keydown', event => {
     if (event.code === 'Space' || event.code === 'Enter') event.stopPropagation();
-  });
-  $('resume-button').addEventListener('click', () => setPaused(false));
-  $('difficulty').addEventListener('change', event => chooseLevel(event.target.value));
-  pauseMenu.addEventListener('cancel', event => { event.preventDefault(); setPaused(false); });
+  }, { signal: matchSignal });
+  $('resume-button').addEventListener('click', () => setPaused(false), { signal: matchSignal });
+  $('difficulty').addEventListener('change', event => chooseLevel(event.target.value), { signal: matchSignal });
+  pauseMenu.addEventListener('cancel', event => { event.preventDefault(); setPaused(false); }, { signal: matchSignal });
   pauseMenu.addEventListener('keydown', event => {
     if (event.code !== 'KeyM') event.stopPropagation();
     if (hasDevice('keyboard') && event.code === 'KeyP' && !event.repeat) { event.preventDefault(); setPaused(false); }
-  });
+  }, { signal: matchSignal });
   help.addEventListener('keydown', (event) => {
     if (event.code === 'Escape' && help.open) {
       help.open = false;
@@ -180,7 +233,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
       event.stopPropagation();
     }
     if (event.code === 'Space' || event.code === 'Enter') event.stopPropagation();
-  });
+  }, { signal: matchSignal });
   initAudio();
   const DT = 1 / 60;
   let acc = 0, last = performance.now(), bannerT = 0;
@@ -228,9 +281,9 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     finishOpening();
   }
   for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel']) {
-    addEventListener(type, skipFromInput, { capture: true, passive: false });
+    addEventListener(type, skipFromInput, { capture: true, passive: false, signal: matchSignal });
   }
-  $('skip-intro').addEventListener('click', () => { if (view.opening()) finishOpening(); });
+  $('skip-intro').addEventListener('click', () => { if (view.opening()) finishOpening(); }, { signal: matchSignal });
 
   function showMove(symbol, name, team = 0) {
     hud.showMove(symbol, name, team);
@@ -346,31 +399,32 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   }
 
   function frame(now) {
+    if (closed) return;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (online && !online.connected) {
       if (connected) { resetInputs(); clearCharge(); banner(guest ? 'Connection lost' : 'Waiting for guest', Infinity); }
       connected = false;
       view.render(match, 0);
-      requestAnimationFrame(frame);
+      rafId = requestAnimationFrame(frame);
       return;
     }
     if (!connected) { connected = true; banner('', 0); acc = 0; }
-    if (guest) { guestFrame(dt); requestAnimationFrame(frame); return; }
+    if (guest) { guestFrame(dt); if (!closed) rafId = requestAnimationFrame(frame); return; }
     if (view.opening()) {
       if (owners.some(({ control }) => control.padActive())) finishOpening();
       view.render(match, dt);
       if (!intro.hidden && !view.opening()) finishOpening();
       online?.hostSnapshot(match, view.opening() ? 'opening' : 'live');
-      requestAnimationFrame(frame);
+      rafId = requestAnimationFrame(frame);
       return;
     }
     const inputs = owners.map(({ control }) => control.poll());
     if (online) inputs[1] = online.remoteInput();
     if (tutor) {
       const pad = tutorialUi.pollButtons();
-      if (pad.view && pauseMenu.open) { leaveTutorial(); return; }
-      if (tutor.state().phase === 'complete' && (pad.a || inputs[0].passPressed)) { leaveTutorial(); return; }
+      if (pad.view && pauseMenu.open) { quitToMenu(); return; }
+      if (tutor.state().phase === 'complete' && (pad.a || inputs[0].passPressed)) { quitToMenu(); return; }
       if (pad.view && !pauseMenu.open) { tutor.skip(match); resetInputs(); }
     }
     const pausePressed = inputs.some(input => input.pausePressed);
@@ -405,7 +459,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     } else if (!paused) {
       if (match.phase === 'over' && (online ? [inputs[0]] : inputs).some(input => input.passPressed || input.arcadeA || input.shootReleased)) {
         rematch();
-        requestAnimationFrame(frame);
+        rafId = requestAnimationFrame(frame);
         return;
       }
       acc += dt;
@@ -431,7 +485,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
       const presentation = view.replaying() ? (paused ? 'replayPaused' : 'replay') : (paused ? 'pause' : 'live');
       online.hostSnapshot(match, presentation);
     }
-    requestAnimationFrame(frame);
+    if (!closed) rafId = requestAnimationFrame(frame);
   }
 
   // Where each controlled priest's next pass or shot goes: the aim point, else the stick, else his facing.
@@ -495,5 +549,6 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   if (guest) banner('Waiting for host', Infinity);
   else if (tutor) { updateScoreboard(); finishOpening(); tutor.begin(match, 0); }
   else startOpening();
-  requestAnimationFrame(frame);
+  rafId = requestAnimationFrame(frame);
+  return { dispose: teardownMatch };
 }

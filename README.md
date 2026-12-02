@@ -146,6 +146,7 @@ npm run build
 
 - **[Three.js](https://threejs.org/)** (`0.170.0`) — MIT License (vendored with pinned SHA-256 verification by `scripts/build-web.mjs`).
 - **[Electron](https://www.electronjs.org/)** & **Chromium** — MIT License (Electron) and BSD-style / open-source third-party licences (Chromium, bundled inside built desktop packages via `electron-builder`).
+- **Menu music:** Music generated with ACE-Step 1.5 (MIT-licensed model, instrumental text-to-music).
 - **Fonts:** system UI and serif font stacks only (`system-ui`, `Georgia`, `"Times New Roman"`); no third-party font files are bundled or fetched.
 
 ### Parody & Cameo Notice
@@ -159,4 +160,4 @@ The short corner-overlay cameo characters are stylized parody caricatures with s
 Papifa is free to play, study, modify and share for **non-commercial** purposes. Selling it, or using it in a paid product or service, is not allowed.
 
 - **Source code** (`game/src/`, `game/tests/`, `desktop/`, `scripts/`, `tools/`): PolyForm Noncommercial License 1.0.0 — see [`LICENSE`](LICENSE).
-- **Game assets** (3D models, textures, images, narration, and cameo audio under `game/assets/` and `docs/screenshots/`): Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0) — see [`LICENSE-ASSETS`](LICENSE-ASSETS).
+- **Game assets** (3D models, textures, images, menu music, narration, and cameo audio under `game/assets/` and `docs/screenshots/`): Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0) — see [`LICENSE-ASSETS`](LICENSE-ASSETS).

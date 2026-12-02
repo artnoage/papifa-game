@@ -581,6 +581,27 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
     renderOn,
     stop: () => engine.stop(),
     reset,
+    dispose() {
+      engine.stop();
+      const geos = new Set(), mats = new Set(), texs = new Set();
+      cameoScene.traverse((o) => {
+        if (o.geometry) geos.add(o.geometry);
+        const list = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+        for (const m of list) {
+          mats.add(m);
+          for (const v of Object.values(m)) if (v?.isTexture) texs.add(v);
+        }
+      });
+      for (const t of texs) t.dispose();
+      for (const m of mats) m.dispose();
+      for (const g of geos) g.dispose();
+      models.clear();
+      modelPromises.clear();
+      audioRawCache.clear();
+      audioBufCache.clear();
+      layer.remove();
+      if (typeof window !== 'undefined' && window.__papifaCameo === api) window.__papifaCameo = null;
+    },
     setForceProb: (p) => engine.setForceProb(p),
     isActive: () => engine.getActive() !== null,
     getState,

@@ -1,5 +1,17 @@
 import { ROSTER, SQUADS, TEAMS, resolveLevel, teamsForKit } from './config.js';
-import { narrationVolume, setNarrationVolume, setSoundEnabled, soundEnabled, startAudio } from './audio.js';
+import {
+  initAudio,
+  musicEnabled,
+  narrationVolume,
+  onAudioChange,
+  playUiClick,
+  setMusicEnabled,
+  setNarrationVolume,
+  setSoundEnabled,
+  soundEnabled,
+  startAudio,
+} from './audio.js';
+import { createMenuMusic } from './music.js';
 import { narrationLang, narrationLangLabel, setNarrationLang } from './narration.js';
 import { readPreference, savePreference } from './preferences.js';
 import { FIELDS, matchSetup } from './fields.js';
@@ -21,9 +33,23 @@ let level = params.has('level')
 let team = teamsForKit(params.get('kit'))[0];
 const setup = matchSetup(params, { savedGameplay: readPreference('gameplay.v1'), touchOnly: isTouchOnlyDevice() });
 let titlePreview;
+let activeMatch = null;
 let starting = false;
 let teamsPadRaf = 0;
 let tutorialPadRaf = 0;
+initAudio();
+const menuMusic = createMenuMusic();
+menuMusic.attachBrowserListeners();
+if (typeof window !== 'undefined') window.__papifaMusic = menuMusic;
+
+function returnToMenu() {
+  activeMatch?.dispose?.();
+  activeMatch = null;
+  $('match-shell').hidden = true;
+  front.hidden = false;
+  showPage('title');
+  menuMusic.enterMenu();
+}
 // Papifa is made for a gamepad: say so before the match (not on phones and tablets, where touch is the only way).
 const touchOnly = isTouchOnlyDevice();
 for (const el of document.querySelectorAll('[data-pad-advice]')) el.hidden = touchOnly;
@@ -119,19 +145,26 @@ const claim = createDeviceClaim({
 
 // Online matches are 2-human (CPU level is unused); invite codes pack all 5 difficulty levels cleanly.
 const room = createRoomLobby(() => ({ ...setup, kit: team.id, level }), async (settings, online, current) => {
+  menuMusic.leaveMenu();
   const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS[settings.field].load()]);
   if (!current()) return;
   front.hidden = true;
   $('match-shell').hidden = false;
   try {
-    startGame({ ...settings, devices: claim.devices(), online }, buildVenue);
+    activeMatch = startGame({
+      ...settings,
+      devices: claim.devices(),
+      online,
+      onReturnToMenu: () => { room.leave(); returnToMenu(); },
+    }, buildVenue);
     $('match-shell').focus({ preventScroll: true });
   } catch (error) {
     front.hidden = false;
     $('match-shell').hidden = true;
+    menuMusic.enterMenu();
     throw error;
   }
-});
+}, returnToMenu);
 
 function openRoom(mode) {
   room.open(mode);
@@ -296,17 +329,28 @@ async function startTutorial(padIndex) {
   starting = true;
   stopTutorialPadPoll();
   startAudio();
+  menuMusic.leaveMenu();
   $('tutorial-status').textContent = 'Loading pitch…';
   $('tutorial-error').textContent = '';
   try {
     const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS.courtyard.load()]);
     front.hidden = true;
     $('match-shell').hidden = false;
-    startGame({ size: 5, field: 'courtyard', gameplay: 'sim', kit: team.id, level: 'normal', devices: [{ type: 'gamepad', index: padIndex }, null], tutorial: true }, buildVenue);
+    activeMatch = startGame({
+      size: 5,
+      field: 'courtyard',
+      gameplay: 'sim',
+      kit: team.id,
+      level: 'normal',
+      devices: [{ type: 'gamepad', index: padIndex }, null],
+      tutorial: true,
+      onReturnToMenu: returnToMenu,
+    }, buildVenue);
     $('match-shell').focus({ preventScroll: true });
   } catch {
     front.hidden = false;
     $('match-shell').hidden = true;
+    menuMusic.enterMenu();
     $('tutorial-error').textContent = 'The pitch could not load. Check your connection and reload to try again.';
   } finally {
     starting = false;
@@ -320,6 +364,7 @@ function showPage(page, focus = true) {
   if (page !== 'teams') stopTeamsPadPoll();
   if (page !== 'tutorial') stopTutorialPadPoll();
   front.dataset.page = page;
+  menuMusic.setMenuPage(page);
   for (const section of front.querySelectorAll('.front-page')) section.hidden = section.id !== page + '-page';
   $('menu-back').hidden = page === 'title';
   if (page === 'players') claim.activate();
@@ -340,6 +385,12 @@ function showSound() {
   const on = soundEnabled();
   $('menu-sound').setAttribute('aria-pressed', String(on));
   $('sound-state').textContent = on ? 'On' : 'Off';
+}
+
+function showMusic() {
+  const on = musicEnabled();
+  if ($('menu-music')) $('menu-music').setAttribute('aria-pressed', String(on));
+  if ($('music-state')) $('music-state').textContent = on ? 'On' : 'Off';
 }
 
 function showNarration() {
@@ -364,6 +415,7 @@ async function kickOff() {
   starting = true;
   stopTeamsPadPoll();
   startAudio();  // The kickoff gesture unlocks audio before loading the venue.
+  menuMusic.leaveMenu();
   $('kick-off').disabled = true;
   $('kit-options').disabled = true;
   $('match-size').disabled = $('match-field').disabled = $('match-gameplay').disabled = true;
@@ -382,11 +434,12 @@ async function kickOff() {
     const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS[setup.field].load()]);
     front.hidden = true;
     $('match-shell').hidden = false;
-    startGame({ ...setup, mode: st.mode, devices, level }, buildVenue);
+    activeMatch = startGame({ ...setup, mode: st.mode, devices, level, onReturnToMenu: returnToMenu }, buildVenue);
     $('match-shell').focus({ preventScroll: true });
   } catch {
     front.hidden = false;
     $('match-shell').hidden = true;
+    menuMusic.enterMenu();
     $('kickoff-error').textContent = 'The pitch could not load. Check your connection and reload to try again.';
   } finally {
     starting = false;
@@ -447,6 +500,14 @@ addEventListener('keydown', e => {
 });
 
 $('menu-sound').addEventListener('click', () => { setSoundEnabled(!soundEnabled()); showSound(); });
+$('menu-music')?.addEventListener('click', () => { setMusicEnabled(!musicEnabled()); showMusic(); });
+onAudioChange(() => { showSound(); showMusic(); });
+front.addEventListener('click', (e) => {
+  if (e.target.closest('button, input[type=radio], input[type=checkbox]')) playUiClick();
+});
+front.addEventListener('change', (e) => {
+  if (e.target.matches('select')) playUiClick();
+});
 $('menu-narration-lang')?.addEventListener('change', e => {
   setNarrationLang(e.target.value);
   showNarration();
@@ -494,6 +555,7 @@ $('match-size').addEventListener('change', e => {
 });
 $('kick-off').addEventListener('click', kickOff);
 showSound();
+showMusic();
 showNarration();
 showLevel();
 showPage('title', false);

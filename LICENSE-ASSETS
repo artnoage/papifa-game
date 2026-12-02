@@ -3,8 +3,8 @@ Asset License — Creative Commons Attribution-NonCommercial 4.0 International (
 Copyright (c) 2026 Papifa contributors
 
 All non-code creative assets in this repository — including 3D models (.glb),
-textures and UI artwork (.webp, .png, .svg), screenshots, and voice/narration
-audio (.mp3) located under `game/assets/` and `docs/screenshots/` — are licensed
+textures and UI artwork (.webp, .png, .svg), screenshots, menu music (.ogg, .mp3),
+and voice/narration audio (.mp3) located under `game/assets/` and `docs/screenshots/` — are licensed
 under the Creative Commons Attribution-NonCommercial 4.0 International License
 (CC BY-NC 4.0), unless otherwise noted.
 

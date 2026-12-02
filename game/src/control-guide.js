@@ -18,17 +18,22 @@ export function showGameplay(gameplay) {
 export function createMatchGuide(owners, gameplay = 'sim') {
   showGameplay(gameplay);
   showControlDevice(owners[0].device);
-  const select = byId('guide-owner').querySelector('select');
+  const guideOwner = byId('guide-owner');
+  const select = guideOwner.querySelector('select');
+  select.replaceChildren();
+  select.onchange = null;
+  guideOwner.hidden = true;
   if (owners.length > 1 && owners[0].device.type !== owners[1].device.type) {
     for (const { team, device } of owners) {
       const label = device.type === 'keyboard' ? 'Keyboard & mouse' : 'Controller';
       select.add(new Option('P' + (team + 1) + ' · ' + label, device.type));
     }
-    byId('guide-owner').hidden = false;
-    select.addEventListener('change', () => { byId('move-help').dataset.guide = select.value; });
+    guideOwner.hidden = false;
+    select.onchange = () => { byId('move-help').dataset.guide = select.value; };
   }
 
   const help = byId('help'), first = help.firstElementChild;
+  while (help.children.length > 1) help.lastElementChild.remove();
   const lines = owners.map(({ device, team }, i) => {
     const row = i ? first.cloneNode(true) : first;
     if (i) {

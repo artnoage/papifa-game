@@ -278,5 +278,5 @@ export function createPrayerHud(root, devices = []) {
     }
   }
 
-  return { update };
+  return { update, dispose() { layer.remove(); } };
 }

@@ -78,6 +78,8 @@ export function createTouchControls(root, { gameplay = 'sim' } = {}) {
     letGo(control);
   }
 
+  const ac = new AbortController();
+  const { signal } = ac;
   for (const control of root.querySelectorAll('[data-control], [data-prayer-choice]')) {
     const action = control.dataset.control ?? control.dataset.prayerChoice;
     control.addEventListener('pointerdown', (event) => {
@@ -91,10 +93,10 @@ export function createTouchControls(root, { gameplay = 'sim' } = {}) {
       else if (control === arcadeA) pending.add('arcadeA');   // A and C act on touch-down: no swipes in Arcade
       else if (control === arcadeC) pending.add('arcadeC');
       else if (action === 'switch') gestures.beginSwitch();
-    });
-    control.addEventListener('pointerup', end);
-    control.addEventListener('pointercancel', end);
-    control.addEventListener('lostpointercapture', end);
+    }, { signal });
+    control.addEventListener('pointerup', end, { signal });
+    control.addEventListener('pointercancel', end, { signal });
+    control.addEventListener('lostpointercapture', end, { signal });
     if (control !== stick) control.addEventListener('click', (event) => {
       // Keyboard and accessibility activation can arrive without a pointer.
       if (event.detail !== 0) return;
@@ -107,12 +109,12 @@ export function createTouchControls(root, { gameplay = 'sim' } = {}) {
       if (control === arcadeB) { pending.add('shootPressed'); pending.add('shootReleased'); return; }
       pending.add(action + 'Pressed');
       if (control === shoot) pending.add('shootReleased');
-    });
+    }, { signal });
   }
   stick.addEventListener('pointermove', (event) => {
     if (owners.get(stick)?.id === event.pointerId) steer(event);
-  });
-  root.addEventListener('contextmenu', (event) => event.preventDefault());
+  }, { signal });
+  root.addEventListener('contextmenu', (event) => event.preventDefault(), { signal });
   document.body.classList.add('touch-enabled');
   root.dataset.gameplay = arcade ? 'arcade' : 'sim';
   root.hidden = false;
@@ -164,6 +166,17 @@ export function createTouchControls(root, { gameplay = 'sim' } = {}) {
         const jesusBtn = prayChoices.querySelector('[data-prayer-choice="jesus"]');
         if (jesusBtn) jesusBtn.disabled = pr.remaining < 2;
       }
+    },
+    dispose() {
+      ac.abort();
+      for (const [control, { id }] of owners) {
+        letGo(control);
+        if (control.hasPointerCapture(id)) control.releasePointerCapture(id);
+      }
+      gestures.reset();
+      pending.clear();
+      root.hidden = true;
+      document.body.classList.remove('touch-enabled');
     },
   };
 }

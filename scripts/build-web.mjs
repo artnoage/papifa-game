@@ -545,6 +545,11 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
         (name) => name.endsWith('.mp3'),
       );
     }
+    copyMatchingFlat(
+      join(gameDir, 'assets', 'music'),
+      join(appDir, 'assets', 'music'),
+      (name) => name.endsWith('.ogg') || name.endsWith('.mp3'),
+    );
     const cameosSrc = join(gameDir, 'assets', 'cameos');
     if (existsSync(cameosSrc) && statSync(cameosSrc).isDirectory()) {
       copyMatchingFlat(cameosSrc, join(appDir, 'assets', 'cameos'), (name) => name.endsWith('.glb'));

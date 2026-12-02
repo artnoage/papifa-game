@@ -1,9 +1,11 @@
 // Procedural sound effects + narration audio bus with ducking. Start the audio context on a user gesture.
 import { readPreference, savePreference } from './preferences.js';
-let ctx = null, master = null, sfxBus = null, narrationBus = null, worldBus = null, cameoBus = null;
+let ctx = null, master = null, sfxBus = null, narrationBus = null, worldBus = null, cameoBus = null, musicBus = null;
 let cameoDucked = false;
 const CAMEO_DUCK = 0.1;   // while a cameo speaks, every other sound plays at 10%
 let enabled = readPreference('sound.v2') !== 'off';
+let musicOn = readPreference('music.v1') !== 'off';
+let initialized = false;
 let ducked = false;
 let narrVol = (() => {
   // A missing preference is null, and Number(null) is 0: check for it first, or new players start silent.
@@ -18,7 +20,14 @@ export function setSoundEnabled(value) {
   enabled = Boolean(value);
   if (master) master.gain.value = enabled ? 0.5 : 0;
   savePreference('sound.v2', enabled ? 'on' : 'off');
-  for (const fn of listeners) fn({ enabled, narrationVolume: narrVol });
+  for (const fn of listeners) fn({ enabled, musicEnabled: musicOn, narrationVolume: narrVol });
+}
+
+export function musicEnabled() { return musicOn; }
+export function setMusicEnabled(value) {
+  musicOn = Boolean(value);
+  savePreference('music.v1', musicOn ? 'on' : 'off');
+  for (const fn of listeners) fn({ enabled, musicEnabled: musicOn, narrationVolume: narrVol });
 }
 
 export function narrationVolume() { return narrVol; }
@@ -29,7 +38,7 @@ export function setNarrationVolume(value) {
   if (narrationBus) narrationBus.gain.value = narrVol * 1.6;
   if (cameoBus) cameoBus.gain.value = narrVol * 1.6;
   savePreference('narrationVol.v2', String(narrVol));
-  for (const fn of listeners) fn({ enabled, narrationVolume: narrVol });
+  for (const fn of listeners) fn({ enabled, musicEnabled: musicOn, narrationVolume: narrVol });
 }
 
 export function onAudioChange(fn) {
@@ -41,6 +50,7 @@ export function getAudioContext() { return ctx; }
 export function getNarrationBus() { return narrationBus; }
 // Cameo voice lines bypass the world bus, so they stay at full voice volume while everything else is ducked.
 export function getCameoBus() { return cameoBus; }
+export function getMusicBus() { return musicBus; }
 
 export function setCameoDuck(active) {
   const next = Boolean(active);
@@ -89,14 +99,42 @@ export function startAudio() {
     cameoBus = ctx.createGain();
     cameoBus.gain.value = narrVol * 1.6;
     cameoBus.connect(master);
+    musicBus = ctx.createGain();
+    musicBus.gain.value = 1.0;
+    musicBus.connect(master);
   }
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
 
 export function initAudio() {
+  if (initialized) return;
+  initialized = true;
   addEventListener('keydown', startAudio, { once: true });
   addEventListener('pointerdown', startAudio, { once: true });
   addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !e.repeat) setSoundEnabled(!enabled); });
+}
+
+// Gentle warm wooden tap for menu buttons and setting toggles; sits cleanly above background music.
+export function playUiClick() {
+  if (!enabled) return;
+  startAudio();
+  if (!ctx || !sfxBus) return;
+  const t = ctx.currentTime;
+  const o = ctx.createOscillator();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(840, t);
+  o.frequency.exponentialRampToValueAtTime(360, t + 0.026);
+  env(o, t, 0.42, 0.002, 0.026).connect(sfxBus);
+  o.start(t);
+  o.stop(t + 0.035);
+  const n = noise(0.014);
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = 2200;
+  f.Q.value = 1.4;
+  n.connect(f);
+  env(f, t, 0.24, 0.001, 0.011).connect(sfxBus);
+  n.start(t);
 }
 
 function noise(seconds) {

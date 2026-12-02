@@ -6,6 +6,10 @@ import * as THREE from 'three';
 import { GeometryBatch } from './courtyard-buildings.js';
 
 let iconCache = null;
+export function disposePitchsideCache() {
+  iconCache?.dispose();
+  iconCache = null;
+}
 export function iconTexture() {
   if (iconCache) return iconCache;
   const c = document.createElement('canvas');

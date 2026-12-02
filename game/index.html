@@ -32,11 +32,15 @@
         <button type="button" class="menu-option" data-page="tutorial" id="menu-tutorial">Gamepad tutorial <span aria-hidden="true">↗</span></button>
         <button type="button" class="menu-option" data-page="controls">Controls <span aria-hidden="true">↗</span></button>
         <button type="button" class="menu-option" data-page="difficulty">Difficulty <span id="menu-level"></span></button>
-        <button type="button" class="menu-option" id="menu-sound" aria-pressed="true">Sound <span id="sound-state"></span></button>
+        <div class="menu-option-row">
+          <button type="button" class="menu-option" id="menu-sound" aria-pressed="true">Sound <span id="sound-state"></span></button>
+          <button type="button" class="menu-option" id="menu-music" aria-pressed="true">Music <span id="music-state"></span></button>
+        </div>
         <button type="button" class="menu-option" data-page="narration" id="menu-narration">Narration <span id="narration-state"></span></button>
       </nav>
       <p class="pad-advice" data-pad-advice>🎮 Papifa is made for a gamepad. Keyboard and mouse work, but it’s much harder.</p>
       <p class="support-note">Papifa is free. The best way to support it is to <a href="https://github.com/artnoage/papifa-game" target="_blank" rel="noopener">★ star it on GitHub</a>.</p>
+      <p class="credit-note">Music generated with ACE-Step 1.5.</p>
     </section>
     <figure id="title-portrait" aria-hidden="true">
       <div class="portrait-arch"></div>
@@ -265,6 +269,7 @@
     </label>
   </fieldset>
   <button id="resume-button" type="button" autofocus>Resume</button>
+  <button id="quit-match" type="button">Quit to menu</button>
   <button id="quit-tutorial" type="button" hidden>Quit tutorial</button>
   <p id="pad-pause-hint" hidden>D-pad to choose · A to resume</p>
   <p id="pause-connection" hidden></p>
@@ -278,6 +283,7 @@
   <div class="results-actions">
     <button type="button" id="rematch-button">Rematch</button>
     <button type="button" id="change-level">Change difficulty</button>
+    <button type="button" id="results-menu">Main menu</button>
   </div>
   <p class="support-note">Enjoyed it? The best way to support Papifa is to <a href="https://github.com/artnoage/papifa-game" target="_blank" rel="noopener">★ star it on GitHub</a>.</p>
 </section>

@@ -42,10 +42,12 @@ export function createPlayerIndicator(container, touchTeam = 0) {
   const powerBars = [...container.querySelectorAll('#power, #power-1')];
   let rectangles = [], layoutChanged = true;
   const invalidate = () => { layoutChanged = true; };
+  const ac = new AbortController();
+  const { signal } = ac;
   const observer = new ResizeObserver(invalidate);
   for (const element of overlays) observer.observe(element);
-  for (const details of container.querySelectorAll('details')) details.addEventListener('toggle', invalidate);
-  addEventListener('resize', invalidate);
+  for (const details of container.querySelectorAll('details')) details.addEventListener('toggle', invalidate, { signal });
+  addEventListener('resize', invalidate, { signal });
 
   const slots = [0, 1].map((slot) => {
     const { marker, pitchMeter } = ensureSlotElements(container, slot);
@@ -159,7 +161,7 @@ export function createPlayerIndicator(container, touchTeam = 0) {
     st.marker.classList.add('visible');
   }
 
-  return (players, camera) => {
+  const update = (players, camera) => {
     const list = Array.isArray(players) ? [players[0] ?? null, players[1] ?? null] : [players ?? null, null];
     if (touchMeter) touchMeter.hidden = !list[touchTeam];
     if (!list[0] && !list[1]) {
@@ -183,4 +185,10 @@ export function createPlayerIndicator(container, touchTeam = 0) {
     updateSlot(slots[0], list[0], camera, frameRects, touchTeam === 0);
     updateSlot(slots[1], list[1], camera, frameRects, touchTeam === 1);
   };
+  update.dispose = () => {
+    observer.disconnect();
+    ac.abort();
+    for (const st of slots) hideSlot(st);
+  };
+  return update;
 }

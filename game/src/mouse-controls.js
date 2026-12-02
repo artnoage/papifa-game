@@ -48,8 +48,10 @@ export function createMouseControls(target, liveMatch, emit, team = 0) {
     shooting = false;
     if (liveMatch()) { track(e); emit('shootReleased'); }
   }
-  canvas.addEventListener('pointerdown', begin);
-  canvas.addEventListener('pointerup', end);
+  const ac = new AbortController();
+  const { signal } = ac;
+  canvas.addEventListener('pointerdown', begin, { signal });
+  canvas.addEventListener('pointerup', end, { signal });
   canvas.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse' || !liveMatch()) return;
     track(e);
@@ -58,14 +60,15 @@ export function createMouseControls(target, liveMatch, emit, team = 0) {
       if (e.buttons & (e.button === 0 ? 1 : 2)) begin(e);
       else end(e);
     }
-  });
-  canvas.addEventListener('pointerleave', reset);
-  canvas.addEventListener('pointercancel', reset);
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  }, { signal });
+  canvas.addEventListener('pointerleave', reset, { signal });
+  canvas.addEventListener('pointercancel', reset, { signal });
+  canvas.addEventListener('contextmenu', e => e.preventDefault(), { signal });
 
   return {
     point,
     reset,
+    dispose() { ac.abort(); reset(); },
     hasBall: () => { const m = liveMatch(); return !!(m && hasBall(m)); },
     get shooting() { return shooting; },
   };

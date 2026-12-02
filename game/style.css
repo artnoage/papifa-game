@@ -761,11 +761,11 @@ body:has(#results-card:not([hidden])) :is(#hud, #prayer-hud, #prayer-apparition-
 
 /* Gamepad tutorial: the step panel with the pad diagram replaces the scoreboard, clock and bottom hints. */
 #match-shell.tutorial :is(#score, #clock, #help, #move-help) { display: none; }
-#quit-tutorial {
+#quit-tutorial, #quit-match {
   margin-top: 8px; width: 100%; min-height: 44px; padding: 10px; border: 1px solid #6b776c; border-radius: 7px;
   background: #26372b; color: #f4efe2; font: inherit; cursor: pointer;
 }
-#quit-tutorial[hidden] { display: none; }
+#quit-tutorial[hidden], #quit-match[hidden] { display: none; }
 #tutorial-panel {
   position: fixed; z-index: 3; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
   box-sizing: border-box; width: min(640px, calc(100vw - 24px)); display: grid; grid-template-columns: 190px 1fr; gap: 14px; align-items: center;

@@ -192,5 +192,5 @@ export function createPrayerApparition(root) {
     }
   }
 
-  return { preload, recordEvents, update, reset };
+  return { preload, recordEvents, update, reset, dispose() { layer.remove(); } };
 }

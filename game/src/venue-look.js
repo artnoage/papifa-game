@@ -196,6 +196,12 @@ export function detailMaterial(kind, params = {}) {
 export const CLOUDS = { uCloudTime: { value: 0 }, uCloudAmount: { value: 0.32 } };
 
 let cloudCache = null;
+export function disposeVenueLookCache() {
+  surfaceCache?.dispose();
+  surfaceCache = null;
+  cloudCache?.dispose();
+  cloudCache = null;
+}
 function cloudTexture() {
   if (cloudCache) return cloudCache;
   const size = 128, n = tileNoise(size, randomSource(9917), [2, 4, 8, 16], [0.42, 0.33, 0.17, 0.08]);

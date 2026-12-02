@@ -197,6 +197,14 @@ const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
       const mp3s = readdirSync(dir).filter((f) => f.endsWith('.mp3'));
       assert.equal(mp3s.length, 98, `staged assets/narration/${lang} must contain 98 MP3s`);
     }
+    const musicDir = join(tmpStage, 'r', res.rel, 'assets', 'music');
+    assert.ok(existsSync(musicDir), 'staged build must contain assets/music');
+    const musicFiles = readdirSync(musicDir).sort();
+    assert.deepEqual(
+      musicFiles,
+      ['menu_1.mp3', 'menu_1.ogg', 'menu_2.mp3', 'menu_2.ogg', 'menu_3.mp3', 'menu_3.ogg'],
+      'staged assets/music must contain all 3 tracks in OGG and MP3',
+    );
   } finally {
     rmSync(tmpStage, { recursive: true, force: true });
   }

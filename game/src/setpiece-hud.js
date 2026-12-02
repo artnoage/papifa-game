@@ -74,5 +74,11 @@ export function createSetpieceHud(root, teamNames = []) {
     }
   }
 
-  return { update };
+  return {
+    update,
+    dispose() {
+      tag.remove();
+      for (const mk of markers) mk.box.remove();
+    },
+  };
 }

@@ -9,6 +9,8 @@ import { createPitchTarget } from './pitch-target.js';
 import { createPlayerIndicator } from './player-indicator.js';
 import { createSlideSpray } from './slide-spray.js';
 import { createPrayerEffects } from './prayer-fx.js';
+import { disposeVenueLookCache } from './venue-look.js';
+import { disposePitchsideCache } from './pitchside.js';
 
 export function createRenderer(container, teams = TEAMS, opts = {}) {
   const springsParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('springs') : null;
@@ -125,6 +127,8 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
     && m.prayers[m.players[slot].team].riderSlot === slot
   );
 
+  const ac = new AbortController();
+  const { signal } = ac;
   function resize() {
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h);
@@ -132,13 +136,13 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
     camera.fov = w / h < 1 ? 60 : 42;            // portrait phones need a wider view
     camera.updateProjectionMatrix();
   }
-  addEventListener('resize', resize);
+  addEventListener('resize', resize, { signal });
   let zoom = 0.8;                                 // mouse wheel / pinch-free zoom: closer shows the motion, farther shows the play
-  addEventListener('wheel', (e) => { zoom = THREE.MathUtils.clamp(zoom * (e.deltaY > 0 ? 1.08 : 1 / 1.08), 0.5, 1.5); }, { passive: true });
+  addEventListener('wheel', (e) => { zoom = THREE.MathUtils.clamp(zoom * (e.deltaY > 0 ? 1.08 : 1 / 1.08), 0.5, 1.5); }, { passive: true, signal });
   // V cycles camera presets (C is chip shot): broadcast, close (shows the priests' motion), wide (shows the whole play)
   const ZOOMS = [0.8, 0.5, 1.15];
   let zoomIdx = 0;
-  addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat) { zoomIdx = (zoomIdx + 1) % ZOOMS.length; zoom = ZOOMS[zoomIdx]; } });
+  addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat) { zoomIdx = (zoomIdx + 1) % ZOOMS.length; zoom = ZOOMS[zoomIdx]; } }, { signal });
   resize();
 
   const camPos = new THREE.Vector3(0, 30, 30), camLook = new THREE.Vector3();
@@ -473,6 +477,38 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
     setSpringsEnabled, getSpringStats,
     // Per team: { x, z, auto } unit direction for the controlled priest's arrow, or null to follow his facing.
     setControlArrows: (arrows) => { controlArrows = arrows ?? [null, null]; },
+    dispose() {
+      ac.abort();
+      indicatePlayer?.dispose?.();
+      const geos = new Set(), mats = new Set(), texs = new Set();
+      const collect = (obj) => {
+        if (!obj) return;
+        obj.traverse((o) => {
+          if (o.geometry) geos.add(o.geometry);
+          const list = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+          for (const m of list) {
+            mats.add(m);
+            for (const v of Object.values(m)) if (v?.isTexture) texs.add(v);
+          }
+        });
+      };
+      collect(scene);
+      if (glbCache.resolved) {
+        for (const g of glbCache.resolved.values()) collect(g?.scene);
+        glbCache.resolved.clear();
+      }
+      glbCache.clear();
+      kitTexCache.forEach((p) => p?.then?.((t) => t?.dispose?.()).catch(() => {}));
+      kitTexCache.clear();
+      disposeVenueLookCache();
+      disposePitchsideCache();
+      for (const t of texs) t.dispose();
+      for (const m of mats) m.dispose();
+      for (const g of geos) g.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
+    },
   };
 }
 

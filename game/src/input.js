@@ -69,6 +69,8 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
   }
   clearActions();
 
+  const ac = new AbortController();
+  const { signal } = ac;
   if (keyboard) addEventListener('keydown', (e) => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (e.repeat || down.has(e.code)) return;
@@ -108,7 +110,7 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
     }
     pressed.add(e.code);
     down.add(e.code);
-  });
+  }, { signal });
 
   if (keyboard) addEventListener('keyup', (e) => {
     if (!down.has(e.code)) return;
@@ -123,7 +125,7 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
         keyboardChipActive = false;
       }
     }
-  });
+  }, { signal });
 
   function reset() {
     down.clear(); pressed.clear(); released.clear();
@@ -143,9 +145,9 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
     skipPad = !!padInUse(readPad());
     clearActions();
   }
-  addEventListener('blur', reset);
-  addEventListener('pagehide', reset);
-  globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) reset(); });
+  addEventListener('blur', reset, { signal });
+  addEventListener('pagehide', reset, { signal });
+  globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) reset(); }, { signal });
 
   function ownedPad() {
     const pad = readPad();
@@ -297,5 +299,11 @@ export function createInput(device = { type: 'keyboard' }, { touch, pitchTarget,
     return input;
   }
 
-  return { poll, clearActions, reset, padActive: () => !!padInUse(ownedPad()) };
+  return {
+    poll,
+    clearActions,
+    reset,
+    padActive: () => !!padInUse(ownedPad()),
+    dispose() { ac.abort(); mouse?.dispose?.(); reset(); },
+  };
 }

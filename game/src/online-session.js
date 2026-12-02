@@ -27,7 +27,8 @@ function validEvent(e) {
   if (e.kind !== undefined && (typeof e.kind !== 'string' || e.kind.length > 16)) return false;
   if (e.human !== undefined && typeof e.human !== 'boolean') return false;
   if (e.jesus !== undefined && typeof e.jesus !== 'boolean') return false;
-  if ([e.penalty, e.scored].some(v => v !== undefined && typeof v !== 'boolean')) return false;
+  if ([e.penalty, e.scored, e.ownGoal].some(v => v !== undefined && typeof v !== 'boolean')) return false;
+  if ([e.ownGoalBy, e.scorer].some(v => v !== undefined && (typeof v !== 'string' || v.length > 24))) return false;
   if (e.type === 'setpiece' && e.kind !== 'free' && e.kind !== 'penalty') return false;
   if (e.type === 'clash') {
     if ((e.attacker !== 0 && e.attacker !== 1) || e.defender !== 1 - e.attacker) return false;
@@ -213,7 +214,7 @@ export function createOnlineSession(socket, role, now = () => performance.now())
     hostEvent(event) {
       if (!host || !validEvent(event)) return;
       const out = { type: event.type };
-      for (const k of ['team', 'kind', 'human', 'from', 'to', 'attacker', 'defender', 'jesus', 'x', 'y', 'z', 'penalty', 'scored']) {
+      for (const k of ['team', 'kind', 'human', 'from', 'to', 'attacker', 'defender', 'jesus', 'x', 'y', 'z', 'penalty', 'scored', 'ownGoal', 'ownGoalBy', 'scorer']) {
         if (event[k] !== undefined) out[k] = event[k];
       }
       send('event', out);

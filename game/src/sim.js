@@ -103,7 +103,7 @@ function throwGeorgeRider(m, c) {
   c.pos.x = x; c.pos.z = z;
   c.facing = Math.atan2(out.z, out.x);
   const b = m.ball;
-  b.owner = c; b.receiver = null; b.passer = null; b.shot = null; b.lastTouch = c;
+  b.owner = c; b.receiver = null; b.passer = null; b.shot = null; b.lastShot = null; b.lastTouch = c;
   b.pos = { x: x + out.x * PLAYER.dribbleOffset, y: BALL.radius, z: z + out.z * PLAYER.dribbleOffset };
   b.vel = { x: c.vel.x, y: 0, z: c.vel.z };
   m.lastTeam = c.team;
@@ -154,9 +154,9 @@ export function createMatch(seed = Date.now(), opts = {}) {
     gameplay: opts.gameplay === 'arcade' ? 'arcade' : 'sim',
     players,
     referee: { info: REFEREE, team: null, pos: { x: 0, z: 0 }, vel: { x: 0, z: 0 }, speed: 0, facing: 0, anim: 'idle', actionT: 0, attack: 1 },
-    ball: { pos: { x: 0, y: BALL.radius, z: 0 }, vel: { x: 0, y: 0, z: 0 }, owner: null, receiver: null, shot: null, lastTouch: null, noPickup: new Map(), foundBy: null },
+    ball: { pos: { x: 0, y: BALL.radius, z: 0 }, vel: { x: 0, y: 0, z: 0 }, owner: null, receiver: null, shot: null, lastShot: null, lastTouch: null, noPickup: new Map(), foundBy: null },
     score: [0, 0], stats: [teamStats(), teamStats()], clock: MATCH.seconds, t: 0,
-    phase: 'play', phaseT: 0, setpiece: null, foulInfo: null, events: [], rand: mulberry32(seed),
+    phase: 'play', phaseT: 0, setpiece: null, foulInfo: null, goalInfo: null, events: [], rand: mulberry32(seed),
     // One controlled priest per human side (null for an AI side). m.human, m.charge and m.charging stay
     // as aliases for team 0, so single-player callers keep working.
     humanTeams: [opts.humans?.[0] ?? true, opts.humans?.[1] ?? false], humans: [null, null],
@@ -205,13 +205,14 @@ function basePos(p, m) {
 
 export function kickoff(m, team) {
   usePitch(m);
+  m.goalInfo = null;
   for (const p of m.players) {
     const b = basePos(p, m);
     p.pos = { x: clamp(b.x, -HL + 0.6, HL - 0.6), z: b.z };
     if (!p.isGK && Math.sign(p.pos.x) === attackDir(p.team)) p.pos.x = -attackDir(p.team) * 1.5; // own half
     p.vel = { x: 0, z: 0 };
     p.facing = p.team === 0 ? 0 : Math.PI;
-    p.anim = 'idle'; p.actionT = 0; p.stun = 0;
+    p.anim = 'idle'; p.moveKind = null; p.actionT = 0; p.stun = 0;
     p.slideDone = true; p.slideT = -1;                 // a slide in progress ends at the restart
   }
   const taker = m.players.find((p) => p.team === team && p.slot === 4);
@@ -220,7 +221,7 @@ export function kickoff(m, team) {
   opp.pos = { x: attackDir(team) * 9, z: 0 };
   const b = m.ball;
   b.pos = { x: 0, y: BALL.radius, z: 0 }; b.vel = { x: 0, y: 0, z: 0 };
-  b.owner = taker; b.receiver = null; b.passer = null; b.shot = null; b.lastTouch = taker; b.inNet = false; b.clashDrop = false; b.noPickup.clear();
+  b.owner = taker; b.receiver = null; b.passer = null; b.shot = null; b.lastShot = null; b.lastTouch = taker; b.inNet = false; b.clashDrop = false; b.noPickup.clear();
   if (m.prayersEnabled && m.prayers) {
     for (const pr of m.prayers) {
       pr.charging = false;
@@ -292,6 +293,7 @@ function followPlay(m, dt) {
 function release(m, p, vx, vy, vz, anim, kind, jesus = false) {
   const b = m.ball;
   b.owner = null;
+  b.lastShot = null;
   b.lastTouch = p;
   b.inNet = false;
   b.vel = { x: vx, y: vy, z: vz };
@@ -402,7 +404,7 @@ export function knockOn(m, p, dir) {
   if (m.gameplay === 'arcade' || m.phase !== 'play' || b.owner !== p || p.knockCd > 0) return false;
   if (!dir || hyp(dir.x, dir.z) < 0.1) dir = facingDir(p);
   const u = unit(dir.x, dir.z), along = Math.max(5, p.vel.x * u.x + p.vel.z * u.z), s = along + 4.5;
-  b.owner = null; b.lastTouch = p; b.vel = { x: u.x * s, y: 0, z: u.z * s };
+  b.owner = null; b.lastShot = null; b.lastTouch = p; b.vel = { x: u.x * s, y: 0, z: u.z * s };
   b.noPickup.set(p, m.t + 0.45); b.receiver = p;      // ~1 s of open ball before he runs onto it
   p.knockCd = 2.0; p.burstT = 1.6; p.moveKind = 'knock'; p.knockT = m.t; p.stamina = Math.max(0, p.stamina - STAMINA.knock);
   m.events.push({ type: 'knock', team: p.team, human: isHuman(m, p) });
@@ -447,6 +449,7 @@ function fireJesusShot(m, p, charge = 0.6, steerZ = 0, aimZ = null) {
     target: { x: gx, y: ty, z: tz },
     t: m.t,
   };
+  b.lastShot = { team: p.team, shooter: p, t: m.t, jesus: true, dist: shotDist, volley };
   return true;
 }
 
@@ -468,6 +471,7 @@ export function chip(m, p, charge = 0.6, steerZ = 0, aimZ = null) {
   const vy = (1.7 + (m.rand() - 0.5) * (0.8 + long * 0.12) - BALL.radius + 0.5 * BALL.gravity * T * T) / T;
   release(m, p, Math.cos(ang) * h, vy, Math.sin(ang) * h, 'kick', 'chip');
   b.shot = { team: p.team, rolled: false, chip: true, shooter: p, dist: shotDist, volley, t: m.t };
+  b.lastShot = { team: p.team, shooter: p, t: m.t, chip: true, dist: shotDist, volley };
   return true;
 }
 
@@ -502,7 +506,8 @@ export function shoot(m, p, charge, steerZ = 0, aimZ = null) {
   if (charge > 0.93) ty += (charge - 0.93) * 30;          // over-hit: sails over the bar
   const T = d / s, vy = (ty - BALL.radius + 0.5 * BALL.gravity * T * T) / T;
   release(m, p, Math.cos(ang) * s, vy, Math.sin(ang) * s, 'kick');
-  b.shot = { team: p.team, rolled: false, shooter: p, dist: shotDist, volley };
+  b.shot = { team: p.team, rolled: false, shooter: p, dist: shotDist, volley, t: m.t };
+  b.lastShot = { team: p.team, shooter: p, t: m.t, dist: shotDist, volley };
   return true;
 }
 
@@ -586,7 +591,7 @@ export function isInFoulCone(carrier, tacklerPos) {
 // Clean Arcade tackle: direct ownership transfer, ~0.6 s shield for the new owner, short stagger for the loser.
 function arcadeSteal(m, tackler, carrier, isSlide) {
   const b = m.ball, f = facingDir(tackler);
-  b.owner = tackler; b.receiver = null; b.passer = null; b.shot = null; b.lastTouch = tackler; b.clashDrop = false;
+  b.owner = tackler; b.receiver = null; b.passer = null; b.shot = null; b.lastShot = null; b.lastTouch = tackler; b.clashDrop = false;
   b.pos = { x: tackler.pos.x + f.x * PLAYER.dribbleOffset, y: BALL.radius, z: tackler.pos.z + f.z * PLAYER.dribbleOffset };
   b.vel = { x: tackler.vel.x, y: 0, z: tackler.vel.z };
   tackler.shieldT = m.t + ARCADE.shieldTime;
@@ -615,7 +620,7 @@ function callFoul(m, offender, victim) {
   m.setpiece = null;
   m.foulInfo = { team: offender.team, awardTeam: victim.team, victim, offender, spot, penalty, called: false };
   const b = m.ball;
-  b.owner = null; b.receiver = null; b.passer = null; b.shot = null; b.clashDrop = false;
+  b.owner = null; b.receiver = null; b.passer = null; b.shot = null; b.lastShot = null; b.clashDrop = false;
   b.pos = { x: spot.x, y: BALL.radius, z: spot.z };
   b.vel = { x: 0, y: 0, z: 0 };
   victim.anim = 'fouled'; victim.actionT = 1.53; victim.stun = FOUL.foulPause; victim.vel = { x: 0, z: 0 }; victim.slideDone = true;
@@ -644,7 +649,7 @@ function setupSetpiece(m) {
   for (const t of [0, 1]) { m.chargings[t] = false; m.charges[t] = 0; }
 
   const b = m.ball;
-  b.receiver = null; b.passer = null; b.shot = null; b.clashDrop = false; b.inNet = false; b.noPickup.clear();
+  b.receiver = null; b.passer = null; b.shot = null; b.lastShot = null; b.clashDrop = false; b.inNet = false; b.noPickup.clear();
 
   if (fi.penalty) {
     const gx = dir * HL;
@@ -801,8 +806,9 @@ function strikePenalty(m) {
   release(m, taker, (dx / d) * speed, vy, (dz / d) * speed, 'kick', 'shot');
   b.shot = {
     team, rolled: false, shooter: taker, dist: FOUL.penaltySpotDist, volley: false,
-    penalty: true, aimCell: sp.aimCell, keeperDive: sp.keeperDive, charge: sp.charge, resolved: false,
+    penalty: true, aimCell: sp.aimCell, keeperDive: sp.keeperDive, charge: sp.charge, resolved: false, t: m.t,
   };
+  b.lastShot = { team, shooter: taker, t: m.t, dist: FOUL.penaltySpotDist, penalty: true };
   // Launch keeper's committed dive immediately so the visual dive tracks the shot!
   gk.anim = 'dive'; gk.actionT = 0.95; gk.moveKind = 'dive';
   gk.vel = { x: 0, z: sp.keeperDive * 6.8 };
@@ -1864,16 +1870,53 @@ export function step(m, input, dt) {
   if (m.phase === 'over') { stepBall(m, dt); return; }
   if (m.phase === 'goal') {
     m.phaseT -= dt;
+    const og = m.goalInfo?.ownGoal ? m.goalInfo : null;
     // Let players coast smoothly to a stop instead of freezing mid-stride on a treadmill during goal replays.
     for (const p of m.players) {
       p.actionT = Math.max(0, p.actionT - dt);
       p.stun = Math.max(0, p.stun - dt);
+      if (og && p.anim === 'dejected' && p.moveKind === 'og_mate') {
+        // Conceding teammates trudge slowly back toward midfield with heads down and hands on hips.
+        const dx = -p.pos.x, dz = -p.pos.z, d = hyp(dx, dz);
+        const trudge = d > 1.2 ? 1.35 : 0;
+        const tvx = d > 1.2 ? (dx / d) * trudge : 0, tvz = d > 1.2 ? (dz / d) * trudge : 0;
+        const k = 1 - Math.exp(-5.0 * dt);
+        p.vel.x += (tvx - p.vel.x) * k; p.vel.z += (tvz - p.vel.z) * k;
+        p.pos.x = clamp(p.pos.x + p.vel.x * dt, -HL + 0.5, HL - 0.5);
+        p.pos.z = clamp(p.pos.z + p.vel.z * dt, -HW + 0.4, HW - 0.4);
+        p.speed = hyp(p.vel.x, p.vel.z);
+        if (p.speed > 0.25) {
+          p.facing += clamp(angleWrap(Math.atan2(p.vel.z, p.vel.x) - p.facing), -4 * dt, 4 * dt);
+        }
+        continue;
+      }
+      if (og && p.team === og.team && p.anim === 'cheer' && p.actionT <= 0) {
+        p.anim = 'idle';
+      }
+      if (og && p.team === og.team && p.anim !== 'cheer') {
+        // After the restrained ~1.5 s cheer, benefiting players walk calmly back toward the centre spot.
+        const dx = -p.pos.x, dz = -p.pos.z, d = hyp(dx, dz);
+        const walk = d > 2.2 ? 1.85 : 0;
+        const tvx = d > 2.2 ? (dx / d) * walk : 0, tvz = d > 2.2 ? (dz / d) * walk : 0;
+        const k = 1 - Math.exp(-6.0 * dt);
+        p.vel.x += (tvx - p.vel.x) * k; p.vel.z += (tvz - p.vel.z) * k;
+        p.pos.x = clamp(p.pos.x + p.vel.x * dt, -HL + (p.isGK ? 0.6 : 0.5), HL - (p.isGK ? 0.6 : 0.5));
+        p.pos.z = clamp(p.pos.z + p.vel.z * dt, -HW + 0.4, HW - 0.4);
+        p.speed = hyp(p.vel.x, p.vel.z);
+        if (p.speed > 0.25) {
+          p.facing += clamp(angleWrap(Math.atan2(p.vel.z, p.vel.x) - p.facing), -5 * dt, 5 * dt);
+          p.anim = 'run';
+        } else {
+          p.anim = 'idle';
+        }
+        continue;
+      }
       const drag = Math.exp((p.anim === 'dive' ? -3.0 : -4.8) * dt);
       p.vel.x *= drag; p.vel.z *= drag;
       p.pos.x = clamp(p.pos.x + p.vel.x * dt, -HL + (p.isGK ? 0.6 : 0.5), HL - (p.isGK ? 0.6 : 0.5));
       p.pos.z = clamp(p.pos.z + p.vel.z * dt, -HW + 0.4, HW - 0.4);
       p.speed = hyp(p.vel.x, p.vel.z);
-      if (p.anim !== 'celebrate' && p.anim !== 'dive' && p.actionT <= 0 && p.stun <= 0) {
+      if (p.anim !== 'celebrate' && p.anim !== 'dejected' && p.anim !== 'cheer' && p.anim !== 'dive' && p.actionT <= 0 && p.stun <= 0) {
         p.anim = p.speed > PLAYER.speed * 1.05 ? 'sprint' : p.speed > 0.75 ? 'run' : 'idle';
       }
     }
@@ -2005,6 +2048,7 @@ function triggerPrayerClash(m, atkTeam, defTeam, sx) {
   b.pos.y = clamp(b.pos.y, r, PITCH.goalHeight - r);
   b.vel = { x: 0, y: 0, z: 0 };
   b.shot = null;
+  b.lastShot = null;
   b.passer = null;
   b.inNet = false;
   b.clashDrop = true;
@@ -2098,6 +2142,7 @@ function stepBall(m, dt) {
         v.z *= PRAYER.maryRebound;
         v.y = Math.min(2.5, Math.max(0, v.y * PRAYER.maryRebound));
         b.shot = null;
+        b.lastShot = null;
         b.receiver = null;
         recordEvent(m, { type: 'maryBlock', team: defTeam, x: b.pos.x, y: b.pos.y, z: b.pos.z });
       } else {
@@ -2195,7 +2240,7 @@ function keeperSave(m) {
   gk.anim = 'dive'; gk.actionT = 0.85; gk.moveKind = 'dive';   // a miss stays a plain dive
   if (m.rand() < chance) {
     if (speed < 22 && m.rand() < 0.6) {
-      gk.moveKind = 'catch'; b.owner = gk; b.receiver = null; b.shot = null; b.lastTouch = gk; m.lastTeam = gk.team;
+      gk.moveKind = 'catch'; b.owner = gk; b.receiver = null; b.shot = null; b.lastShot = null; b.lastTouch = gk; m.lastTeam = gk.team;
       const spd = Math.round(speed * 10) / 10;
       const ev = { type: 'catch', team: gk.team, keeper: gk.info?.id ?? null, speed: spd };
       if (spd >= STRONG_CATCH_SPEED) ev.kind = 'strong';
@@ -2250,31 +2295,60 @@ function pickups(m) {
   // bringing it down costs a moment of control.
   const high = b.pos.y > 0.75 && !best.isGK;               // keepers use their hands: a high ball is a catch
   if (high) { best.moveKind = b.pos.y > 1.35 ? 'head' : 'chest'; best.trapT = m.t + TRAP_S; best.highRecvT = m.t; }
-  b.owner = best; b.receiver = null; b.passer = null; b.shot = null; b.lastTouch = best; b.clashDrop = false; b.clashDef = null;
+  b.owner = best; b.receiver = null; b.passer = null; b.shot = null; b.lastShot = null; b.lastTouch = best; b.clashDrop = false; b.clashDef = null;
   b.vel = { x: 0, y: 0, z: 0 };
   best.recvT = m.t; m.lastTeam = best.team; best.drib = null; best.aiT = high ? TRAP_S : 0;
   give(m, best);
 }
 
+const OWN_GOAL_SHOT_WINDOW = 2.0;
+
 function scoreGoal(m, team) {
   const shot = m.ball.shot;
-  const fromShot = shot?.team === team;
-  const jesus = !!(fromShot && shot?.jesus);
-  const spectacular = !!(fromShot && ((shot.dist ?? 0) >= 25 || shot.chip || shot.volley));
-  const touch = fromShot && shot?.shooter ? shot.shooter : (m.ball.owner ?? m.ball.lastTouch);
+  const recentShot = !shot && m.ball.lastShot?.team === team && (m.t - m.ball.lastShot.t) <= OWN_GOAL_SHOT_WINDOW
+    ? m.ball.lastShot : null;
+  const activeShot = shot?.team === team ? shot : recentShot;
+  const fromShot = !!activeShot;
+  const jesus = !!(fromShot && activeShot?.jesus);
+  const spectacular = !!(fromShot && ((activeShot.dist ?? 0) >= 25 || activeShot.chip || activeShot.volley));
+  const touch = fromShot && activeShot?.shooter ? activeShot.shooter : (m.ball.owner ?? m.ball.lastTouch);
   const ownGoal = !!(touch && touch.team !== team);
+  const ownGoalBy = ownGoal ? (touch.info?.id ?? null) : null;
   const scorer = !ownGoal && touch?.team === team ? (touch.info?.id ?? null) : null;
   m.score[team] += 1;
   m.phase = 'goal'; m.phaseT = MATCH.celebrate; m.kickoffTeam = 1 - team;
+  m.goalInfo = { team, ownGoal, ownGoalBy, culprit: ownGoal ? touch : null };
   stopReferee(m, 'celebrate');
-  m.ball.shot = null; m.ball.receiver = null; m.ball.passer = null; m.ball.lastTouch = null; m.ball.clashDrop = false;
+  m.ball.shot = null; m.ball.lastShot = null; m.ball.receiver = null; m.ball.passer = null; m.ball.lastTouch = null; m.ball.clashDrop = false;
   if (m.prayersEnabled) {
     for (const pr of m.prayers) {
       pr.charging = false;
       if (!pr.ready) { pr.charge = 0; pr.ai.intent = null; }
     }
   }
-  for (const p of m.players) if (p.team === team) { p.anim = 'celebrate'; p.actionT = MATCH.celebrate; }
+  if (ownGoal) {
+    for (const p of m.players) {
+      if (p.team === team) {
+        // Benefiting team: restrained ~1.5 s cheer (fist pump, clap, point to centre), never hero celebrations.
+        p.anim = 'cheer'; p.actionT = 1.5; p.moveKind = null;
+        if (hyp(p.pos.x, p.pos.z) > 0.5) p.facing = Math.atan2(-p.pos.z, -p.pos.x);
+      } else if (p === touch) {
+        // Culprit priest: drops to his knees, hands on head/face for the entire celebration window.
+        p.anim = 'dejected'; p.moveKind = 'og_self'; p.actionT = MATCH.celebrate;
+        p.vel = { x: 0, z: 0 }; p.speed = 0;
+      } else if (p.isGK) {
+        // His keeper: sits low, arms spread wide toward the own-goal defender.
+        p.anim = 'dejected'; p.moveKind = 'og_gk'; p.actionT = MATCH.celebrate;
+        p.vel = { x: 0, z: 0 }; p.speed = 0;
+        if (touch) p.facing = Math.atan2(touch.pos.z - p.pos.z, touch.pos.x - p.pos.x);
+      } else {
+        // Conceding teammates: hands on hips, head down, slow heavy trudge back.
+        p.anim = 'dejected'; p.moveKind = 'og_mate'; p.actionT = MATCH.celebrate;
+      }
+    }
+  } else {
+    for (const p of m.players) if (p.team === team) { p.anim = 'celebrate'; p.actionT = MATCH.celebrate; }
+  }
   if (shot?.penalty && !shot.resolved) {
     shot.resolved = true;
     recordEvent(m, { type: 'penaltyResult', team, scored: true });
@@ -2282,7 +2356,9 @@ function scoreGoal(m, team) {
   const ev = { type: 'goal', team, fromShot };
   if (spectacular) ev.kind = 'spectacular';
   if (jesus) ev.jesus = true;
-  if (ownGoal) ev.ownGoal = true;
-  else if (scorer) ev.scorer = scorer;
+  if (ownGoal) {
+    ev.ownGoal = true;
+    if (ownGoalBy) ev.ownGoalBy = ownGoalBy;
+  } else if (scorer) ev.scorer = scorer;
   recordEvent(m, ev);
 }

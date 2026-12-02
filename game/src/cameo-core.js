@@ -89,6 +89,7 @@ export function cameoForEvent(e, match = null) {
     if (e.kind === 'karvouno' || (match?.score?.[e.team] ?? 0) > 3) {
       return { id: 'karvouno', team: 1 - e.team };
     }
+    if (e.ownGoal) return null;
     return { id: 'petsokopses', team: e.team };
   }
   if (isStrongCatchEvent(e)) return { id: 'ante_geia', team: e.team };

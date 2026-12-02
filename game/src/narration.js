@@ -90,6 +90,7 @@ const SHARED_BUCKETS = {
   goal_blue: ['goal_blue_1', 'goal_blue_2', 'goal_blue_3'],
   goal_generic: ['goal_generic_1', 'goal_generic_2', 'goal_generic_3', 'goal_generic_4'],
   goal_jesus: ['goal_jesus_1', 'goal_jesus_2', 'goal_jesus_3', 'goal_jesus_4'],
+  own_goal: shipped(['own_goal_1', 'own_goal_2', 'own_goal_3', 'own_goal_4']),
   foul: ['foul_1', 'foul_2', 'foul_3'],
   free_kick: ['free_kick_1', 'free_kick_2', 'free_kick_3'],
   penalty_awarded: ['penalty_awarded_1', 'penalty_awarded_2', 'penalty_awarded_3'],
@@ -119,7 +120,7 @@ export const NARRATION_CLIPS = {
 
 const PREFETCH_BUCKET_ORDER = [
   'prayer_jesus', 'prayer_mary', 'prayer_george', 'prayer_phanourios', 'kickoff', 'clash',
-  'goal_gold', 'goal_blue', 'goal_generic', 'goal_jesus',
+  'goal_gold', 'goal_blue', 'goal_generic', 'goal_jesus', 'own_goal',
   'foul', 'penalty_awarded', 'penalty_scored', 'penalty_saved', 'free_kick',
   'mary_block', 'phanourios_find', 'save', 'near_miss', 'long_shot', 'slide_tackle', 'steal',
   'last_30s', 'fulltime_win', 'fulltime_draw', 'fulltime_loss', 'fulltime_neutral',
@@ -417,17 +418,19 @@ export function createNarrationEngine({
       } else if (e.type === 'goal') {
         if (penRes?.scored) continue;
         pendingShot = null;
-        const scorerId = e.ownGoal
-          ? null
-          : (typeof e.scorer === 'string' ? e.scorer : (e.scorer?.info?.id ?? null));
-        const callOut = scorerId ? { followUpPriestId: scorerId, followUpBypassCooldown: true } : {};
-        if (e.jesus) {
-          enqueue('goal', 'goal_jesus', callOut);
+        if (e.ownGoal) {
+          enqueue('goal', 'own_goal');
         } else {
-          const kitId = teams?.[e.team]?.id;
-          const kitBucket = kitId === 'gold' ? 'goal_gold' : kitId === 'blue' ? 'goal_blue' : 'goal_generic';
-          const useKit = kitBucket !== 'goal_generic' && random() < 0.65;
-          enqueue('goal', useKit ? kitBucket : 'goal_generic', callOut);
+          const scorerId = typeof e.scorer === 'string' ? e.scorer : (e.scorer?.info?.id ?? null);
+          const callOut = scorerId ? { followUpPriestId: scorerId, followUpBypassCooldown: true } : {};
+          if (e.jesus) {
+            enqueue('goal', 'goal_jesus', callOut);
+          } else {
+            const kitId = teams?.[e.team]?.id;
+            const kitBucket = kitId === 'gold' ? 'goal_gold' : kitId === 'blue' ? 'goal_blue' : 'goal_generic';
+            const useKit = kitBucket !== 'goal_generic' && random() < 0.65;
+            enqueue('goal', useKit ? kitBucket : 'goal_generic', callOut);
+          }
         }
       } else if (e.type === 'prayer') {
         // Each blessing has its own lines (a bucket with no shipped clips yet simply stays silent).

@@ -477,7 +477,7 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
 }
 
 // ---------- priests ----------
-const ONE_SHOT = new Set(['pass', 'kick', 'chip', 'punt', 'knock', 'header', 'chest', 'tackle', 'slide', 'fouled', 'penalty_run', 'dive', 'dive_R', 'catch', 'parry', 'parry_R', 'whistle', 'foul_call']);
+const ONE_SHOT = new Set(['pass', 'kick', 'chip', 'punt', 'knock', 'header', 'chest', 'tackle', 'slide', 'fouled', 'penalty_run', 'dive', 'dive_R', 'catch', 'parry', 'parry_R', 'whistle', 'foul_call', 'dejected', 'dejected_gk', 'cheer']);
 const TRANSITION_FADE = {
   'run>sprint': 0.18, 'sprint>run': 0.18,
   'run>kick': 0.13,   'sprint>kick': 0.13,  'idle>kick': 0.11,
@@ -508,6 +508,10 @@ const TRANSITION_FADE = {
   'idle>parry_R': 0.08,'run>parry_R': 0.10, 'parry_R>idle': 0.22,'parry_R>run': 0.20,
   'stunned>run': 0.22, 'stunned>sprint': 0.22, 'stunned>idle': 0.22,
   'idle>run': 0.20,   'idle>sprint': 0.18,  'run>idle': 0.22, 'sprint>idle': 0.24,
+  'idle>dejected': 0.14, 'run>dejected': 0.16, 'sprint>dejected': 0.16, 'pass>dejected': 0.14, 'kick>dejected': 0.14,
+  'idle>dejected_gk': 0.14, 'run>dejected_gk': 0.14, 'dive>dejected_gk': 0.20, 'dive_R>dejected_gk': 0.20,
+  'idle>dejected_mate': 0.22, 'run>dejected_mate': 0.22, 'sprint>dejected_mate': 0.24,
+  'idle>cheer': 0.16, 'run>cheer': 0.18, 'sprint>cheer': 0.20, 'cheer>run': 0.22, 'cheer>idle': 0.22,
 };
 // Skip dead pre-windup frames on instant-release arcade actions so boot contact & lunge align cleanly in slow motion.
 const CLIP_START_FRAC = { kick: 0.32, chip: 0.16, punt: 0.12, pass: 0.30, header: 0.14, chest: 0.10, catch: 0.08, parry: 0.08, parry_R: 0.08, tackle: 0.06 };
@@ -825,6 +829,12 @@ class PriestView {
       const target = p.moveKind === 'head' ? 'header' : 'chest';
       return this.actions?.[target] ? target : (p.anim === 'header' || p.anim === 'chest' ? 'idle' : p.anim);
     }
+    if (p.anim === 'dejected') {
+      if (p.moveKind === 'og_gk' && this.actions?.dejected_gk) return 'dejected_gk';
+      if (p.moveKind === 'og_mate' && this.actions?.dejected_mate) return 'dejected_mate';
+      return this.actions?.dejected ? 'dejected' : 'stunned';
+    }
+    if (p.anim === 'cheer') return this.actions?.cheer ? 'cheer' : 'idle';
     if (p.team === null && p.anim === 'foul_call') {
       return this.actions?.foul_call ? 'foul_call' : (this.actions?.whistle ? 'whistle' : 'idle');
     }
@@ -942,7 +952,7 @@ class PriestView {
       this.diveFacing = d.diveFacing;
       this.diveClipName = d.clipName;
       this.smoothFacing = d.diveFacing;
-    } else if (p.isGK && ball) {
+    } else if (p.isGK && ball && p.anim !== 'dejected') {
       this.smoothFacing = Math.atan2(ball.pos.z - p.pos.z, ball.pos.x - p.pos.x);
     } else {
       this.smoothFacing = p.facing;
@@ -1025,7 +1035,7 @@ class PriestView {
         targetFacing = this.actionFacing ?? p.facing;
       } else {
         this.actionFacing = null;
-        if (p.isGK && ball && ball.ownerSlot !== slot) {
+        if (p.isGK && ball && ball.ownerSlot !== slot && p.anim !== 'dejected') {
           targetFacing = Math.atan2(ball.pos.z - p.pos.z, ball.pos.x - p.pos.x);
         }
       }
@@ -1080,6 +1090,7 @@ class PriestView {
       if (this.current) {
         if (clipName === 'run') this.current.timeScale = THREE.MathUtils.clamp(sp / (this.refSpeed.run * (PLAYER.visualScale ?? 1)), 0.12, 1.3);   // follows ground speed so planted boots never slide
         else if (clipName === 'sprint') this.current.timeScale = THREE.MathUtils.clamp(sp / (this.refSpeed.sprint * (PLAYER.visualScale ?? 1)), 0.45, 1.3);
+        else if (clipName === 'dejected_mate') this.current.timeScale = THREE.MathUtils.clamp(sp / ((this.refSpeed.dejected_mate ?? 1.35) * (PLAYER.visualScale ?? 1)), 0.35, 1.15);
         else if (clipName === 'dive' || clipName === 'dive_R') {
           const dur = this.current.getClip().duration || 0.8;
           const u = this.current.time / dur;
@@ -1850,7 +1861,7 @@ export class SecondarySpringRig {
     const spd = Math.sqrt(tvx * tvx + tvz * tvz);
     // Gate 3D bone-attachment inertia OFF during idle and gentle jog so breathing/jog stay rock-steady,
     // while sprints, cuts, shots, passes, slides, dives & goal celebrations get full lively bounce!
-    const rpScale = clipName === 'idle'
+    const rpScale = clipName === 'idle' || clipName === 'dejected' || clipName === 'dejected_gk' || clipName === 'dejected_mate'
       ? 0
       : (clipName === 'run' ? (spd > 3.0 ? Math.min(1, (spd - 3.0) * 0.4) : 0) : 1);
 
@@ -1899,7 +1910,8 @@ export class SecondarySpringRig {
     const fwdX = Math.cos(facing), fwdZ = Math.sin(facing);
     const leftX = fwdZ, leftZ = -fwdX;
     const isSlideOrDive = clipName === 'slide' || clipName === 'dive' || clipName === 'dive_R';
-    const lowFloor = isSlideOrDive || (clipName === 'celebrate' && (this.priestId === 'nikolai' || this.priestId === 'seraphim'));
+    const isDejected = clipName === 'dejected' || clipName === 'dejected_gk' || clipName === 'dejected_mate';
+    const lowFloor = isSlideOrDive || isDejected || (clipName === 'celebrate' && (this.priestId === 'nikolai' || this.priestId === 'seraphim'));
     const sc = this.worldScale;
     const floorY = (lowFloor ? 0.024 : 0.042) * sc;
     const capPad = 0.0055 * sc;
@@ -1926,8 +1938,8 @@ export class SecondarySpringRig {
 
     for (let step = 0; step < nSub; step++) {
       // Exponential velocity & heading trackers remove 60 Hz sim staircase jitter on 120/144 Hz monitors.
-      let ax = (tvx - this.memVx) / tauA;
-      let az = (tvz - this.memVz) / tauA;
+      let ax = isDejected ? 0 : (tvx - this.memVx) / tauA;
+      let az = isDejected ? 0 : (tvz - this.memVz) / tauA;
       const a2 = ax * ax + az * az;
       if (a2 <= 1.44) { // 1.2^2
         ax = 0; az = 0;
@@ -1940,7 +1952,7 @@ export class SecondarySpringRig {
       this.memVz += (tvz - this.memVz) * alphaA;
 
       const dFace = wrapAngle(facing - this.memFacing);
-      let omega = dFace / tauW;
+      let omega = isDejected ? 0 : dFace / tauW;
       if (omega > 13) omega = 13; else if (omega < -13) omega = -13;
       this.memFacing = wrapAngle(this.memFacing + dFace * alphaW);
       // Angular-velocity deadzone prevents fidgeting on slow walk curves while popping wide on sharp cuts!
@@ -2374,6 +2386,8 @@ function animatePlaceholder(v, p, dt, state) {
   else v.body.rotation.z = 0;
   if (p.anim === 'stunned') v.body.rotation.y += dt * 12; else v.body.rotation.y = 0;
   if (p.anim === 'celebrate') { v.armL.rotation.x = v.armR.rotation.x = -2.8; v.body.position.y = Math.abs(Math.sin(s * 1.5)) * 0.3; }
+  if (p.anim === 'dejected') { v.body.rotation.x = 0.55; v.body.position.y = p.moveKind === 'og_mate' ? -0.05 : -0.35; v.armL.rotation.x = v.armR.rotation.x = -1.6; }
+  if (p.anim === 'cheer') { v.armR.rotation.x = -1.5; v.body.position.y = 0; }
 }
 
 // ---------- ball ----------

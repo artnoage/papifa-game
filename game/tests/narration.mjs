@@ -95,7 +95,7 @@ for (const icon of ['icon_christ.webp', 'icon_mary.webp', 'icon_george.webp', 'i
   assert.ok(sz > 4000 && sz <= 250 * 1024, `${icon} size ${sz} B must be <= 250 KB`);
 }
 
-// 2. Shipped MP3 inventory integrity & < 4 MB per language cap (all 94 clips shipped in en, el, el-church, el-street).
+// 2. Shipped MP3 inventory integrity & < 4 MB per language cap (all 98 clips shipped in en, el, el-church, el-street).
 const audioRoot = resolve(import.meta.dirname, '../assets/narration');
 for (const lang of NARRATION_AUDIO_LANGS) {
   const dir = resolve(audioRoot, lang);
@@ -112,7 +112,7 @@ for (const lang of NARRATION_AUDIO_LANGS) {
     else if (val && typeof val === 'object') Object.values(val).forEach((id) => catalogIds.add(id));
   }
   assert.equal(catalogIds.size, files.length, `${lang}: catalog count (${catalogIds.size}) matches shipped files (${files.length})`);
-  assert.equal(files.length, 94, `${lang}: expected 94 shipped clips`);
+  assert.equal(files.length, 98, `${lang}: expected 98 shipped clips`);
   for (const id of catalogIds) {
     assert.ok(files.includes(`${id}.mp3`), `${lang}: missing shipped file for ${id}`);
     assert.equal(clipUrl(lang, id), `assets/narration/${lang}/${id}.mp3`);
@@ -476,15 +476,19 @@ function makeHarness({ lang = 'en', enabled = true, random = () => 0, catalog = 
       assert.equal(g.ducked, false);
     }
 
-    // Own goal gets NO priest call-out, even if scorer field were somehow set.
-    const og = makeHarness({ lang: 'en', random: () => 0.1 });
-    og.engine.handleEvents([{ type: 'goal', team: 0, ownGoal: true, scorer: 'nikolai' }], { teams });
-    assert.equal(og.played.length, 1);
-    assert.ok(og.played[0].clipId.startsWith('goal_'));
-    assert.equal(og.engine.pending, null, 'own goal must not queue a priest call-out');
-    og.advance(2.0);
-    og.finish();
-    assert.equal(og.played.length, 1, 'own goal plays no follow-up call-out');
+    // Own goal plays from the own_goal bucket (never goal_*) and gets NO priest call-out, across all 4 voices.
+    for (const lang of NARRATION_AUDIO_LANGS) {
+      assert.equal(NARRATION_CLIPS[lang].own_goal.length, 4, `${lang}.own_goal has 4 variants`);
+      const og = makeHarness({ lang, random: () => 0.1 });
+      og.engine.handleEvents([{ type: 'goal', team: 0, ownGoal: true, ownGoalBy: 'giorgis', scorer: 'nikolai' }], { teams });
+      assert.equal(og.played.length, 1);
+      assert.ok(og.played[0].clipId.startsWith('own_goal_'), `${lang}: own goal must play own_goal_*`);
+      assert.ok(!og.played[0].clipId.startsWith('goal_'), `${lang}: own goal must never play goal_*`);
+      assert.equal(og.engine.pending, null, `${lang}: own goal must not queue a priest call-out`);
+      og.advance(2.0);
+      og.finish();
+      assert.equal(og.played.length, 1, `${lang}: own goal plays no follow-up call-out`);
+    }
 
     // Unknown scorer gets NO priest call-out.
     const unk = makeHarness({ lang: 'en', random: () => 0.1 });
@@ -571,6 +575,7 @@ function makeHarness({ lang = 'en', enabled = true, random = () => 0, catalog = 
     assert.ok(ogEv, 'own goal scored');
     assert.equal(ogEv.team, 0);
     assert.equal(ogEv.ownGoal, true);
+    assert.equal(ogEv.ownGoalBy, def.info.id);
     assert.equal(ogEv.scorer, undefined);
   }
 }

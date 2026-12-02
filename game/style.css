@@ -52,7 +52,8 @@ canvas { display: block; }
 #match-shell[data-humans="2"] #power-1 { left: calc(50% + 8px); border: 1px solid var(--team-1, #3d9bff); }
 #powerfill-1 { background: linear-gradient(90deg, var(--team-1, #3d9bff), #e24a2b); }
 #power-1[hidden] { display: none; }
-#banner { position: fixed; top: 38%; left: 50%; right: auto; transform: translateX(-50%); width: fit-content; max-width: calc(100vw - 32px); padding: 0 16px; text-align: center; font-size: 56px; font-weight: 800; color: #ffd66b; text-shadow: 0 3px 12px #000; pointer-events: none; z-index: 5; }
+#banner { position: fixed; top: 38%; left: 50%; right: auto; transform: translateX(-50%); width: fit-content; max-width: calc(100vw - 32px); padding: 0 16px; text-align: center; white-space: pre-line; font-size: 56px; font-weight: 800; color: #ffd66b; text-shadow: 0 3px 12px #000; pointer-events: none; z-index: 5; }
+#banner.own-goal-banner { white-space: pre; font-size: clamp(20px, 4.2vw, 48px); line-height: 1.18; }
 #banner:empty { display: none; }
 #banner.clash-banner {
   top: 32%;

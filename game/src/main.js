@@ -242,12 +242,13 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   }
 
   let bannerQueue = [];
-  function banner(text, secs = 1.6, team, clash = false, queue = false) {
+  function banner(text, secs = 1.6, team, clash = false, queue = false, ownGoal = false) {
     if (queue && bannerT > 0 && $('banner').textContent) { bannerQueue.push([text, secs, team]); return; }
     if (!queue) bannerQueue = [];
     const message = $('banner');
     message.textContent = text;
     message.classList.toggle('clash-banner', Boolean(clash));
+    message.classList.toggle('own-goal-banner', Boolean(ownGoal));
     message.style.color = team === undefined ? '' : `var(--team-${team})`;
     bannerT = secs;
   }
@@ -285,7 +286,10 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
       if (e.human && e.type === 'kick' && e.kind === 'chip') showMove('↷', 'Chip shot', e.team);
       if (e.type === 'clash') banner(clashBannerText(), 3.2, undefined, true);
       if (e.type === 'goal') {
-        banner(`GOAL! ${teams[e.team].name}`, 2, e.team);
+        const text = e.ownGoal
+          ? `${bilingual(uiLanguageForNarration(narrationLang()), 'OWN GOAL!', 'ΑΥΤΟΓΚΟΛ!')}\n${teams[e.team].name}`
+          : `GOAL! ${teams[e.team].name}`;
+        banner(text, 2, e.team, false, false, Boolean(e.ownGoal));
         if (!guest && !tutorial) goalAt = match.t;
       }
       if (e.type === 'fulltime') showFullTime();
@@ -484,7 +488,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     signal.hidden = paused || signalT === 0 || match.phase !== 'play' || view.replaying();
     if (!paused && bannerT > 0) {
       bannerT -= dt;
-      if (bannerT <= 0) { $('banner').textContent = ''; $('banner').classList.remove('clash-banner'); }
+      if (bannerT <= 0) { $('banner').textContent = ''; $('banner').classList.remove('clash-banner', 'own-goal-banner'); }
       if (bannerT <= 0 && bannerQueue.length) banner(...bannerQueue.shift(), false, true);
     }
   }

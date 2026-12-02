@@ -195,7 +195,7 @@ const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
       const dir = join(tmpStage, 'r', res.rel, 'assets', 'narration', lang);
       assert.ok(existsSync(dir), `staged build must contain assets/narration/${lang}`);
       const mp3s = readdirSync(dir).filter((f) => f.endsWith('.mp3'));
-      assert.equal(mp3s.length, 94, `staged assets/narration/${lang} must contain 94 MP3s`);
+      assert.equal(mp3s.length, 98, `staged assets/narration/${lang} must contain 98 MP3s`);
     }
   } finally {
     rmSync(tmpStage, { recursive: true, force: true });

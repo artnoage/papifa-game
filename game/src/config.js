@@ -87,9 +87,9 @@ export function resolveLevel(value, fallback = 'normal') {
 
 // Clip names the game asks for; the Blender rig must export clips with these names (see docs/rig-spec.md).
 // Patriarch (referee) additionally exports 'whistle' (goal call) and 'foul_call' (foul whistle-and-point).
-export const CLIPS = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'fouled', 'penalty_run', 'dive', 'celebrate'];
+export const CLIPS = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'fouled', 'penalty_run', 'dive', 'celebrate', 'dejected', 'cheer'];
 // Fallback ground speeds (m/s) the run/sprint clips were authored at; a GLB overrides them per clip via animation extras.refSpeed.
-export const CLIP_REF_SPEED = { run: 4.5, sprint: 7.5 };
+export const CLIP_REF_SPEED = { run: 4.5, sprint: 7.5, dejected_mate: 1.35 };
 
 // Roster v1 (see the roster plan). Stats are multipliers. Order matches FORMATION slots.
 export const ROSTER = [

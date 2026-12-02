@@ -8,8 +8,8 @@ export const ACTIONS = ['passPressed', 'shootPressed', 'shootReleased', 'switchP
   'arcadeA', 'arcadeC'];
 const HELD = ['sprint', 'shootHeld', 'prayerHeld', 'autoRun'];
 const flags = [...HELD, ...ACTIONS];
-const anims = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'dive', 'celebrate', 'catch', 'parry', 'slide', 'header', 'chest', 'fouled', 'foul_call', 'penalty_run'];
-const kinds = [null, 'pass', 'shot', 'through', 'lofted', 'clear', 'onetwo', 'knock', 'chip', 'head', 'chest', 'catch', 'parry', 'dive', 'slide'];
+const anims = ['idle', 'run', 'sprint', 'pass', 'kick', 'tackle', 'stunned', 'dive', 'celebrate', 'catch', 'parry', 'slide', 'header', 'chest', 'fouled', 'foul_call', 'penalty_run', 'dejected', 'cheer'];
+const kinds = [null, 'pass', 'shot', 'through', 'lofted', 'clear', 'onetwo', 'knock', 'chip', 'head', 'chest', 'catch', 'parry', 'dive', 'slide', 'og_self', 'og_gk', 'og_mate'];
 const prayerKinds = [null, 'jesus', 'mary', 'george', 'phanourios'];
 const phases = ['play', 'goal', 'over', 'foul', 'setpiece'];
 const setpieceKinds = ['free', 'penalty'];

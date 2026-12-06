@@ -352,7 +352,8 @@ assert.equal(preferOgg({ canPlayType: () => '' }), false);
   assert.equal(store.get('papifa.music.v1'), 'on');
 }
 
-// 9. Playlist rotation: songs play once, loops LOOP_PASSES passes, crossfade, no immediate repeat,
+// 9. Playlist rotation: every visit starts with a song, songs and loops alternate, songs play once,
+//    loops LOOP_PASSES passes, crossfade, no immediate repeat,
 //    pause/resume keeps the budget, a failed track is skipped, leaving the menu clears everything.
 const SONG_SECONDS = { song_rasa: 155, song_autogkol: 165, song_glenti: 150 };
 function createRotationEnv({ failIds = [] } = {}) {
@@ -387,7 +388,7 @@ function createRotationEnv({ failIds = [] } = {}) {
 
   // A song plays once (no loop); preload ~20 s before the end, crossfade 1.5 s before it.
   const env = createRotationEnv();
-  const picks = [0.6, 0.0];          // 0.6 of 6 -> song_rasa; then the first other track (menu_1)
+  const picks = [0.0, 0.0];          // a visit starts with a song (song_rasa); after a song, a loop (menu_1)
   let i = 0;
   const music = createMenuMusic({ ...env, rng: () => picks[i++] ?? 0.0, isHidden: () => false });
   music.noteGesture();
@@ -433,14 +434,23 @@ function createRotationEnv({ failIds = [] } = {}) {
     seen.push(music.getState().trackId);
   }
   for (let n = 1; n < seen.length; n++) assert.notEqual(seen[n], seen[n - 1], `no repeat at step ${n}: ${seen.join(',')}`);
+  const songIds = new Set(SONG_TRACKS.map((t) => t.id));
+  seen.forEach((id, n) => assert.equal(songIds.has(id), n % 2 === 0, `songs and loops alternate, song first: ${seen.join(',')}`));
   music.dispose();
 }
 {
   // Pause mid-loop (hidden tab) and resume: the remaining budget counts what already played.
   const env = createRotationEnv();
-  const music = createMenuMusic({ ...env, rng: () => 0.0, isHidden: () => false }); // menu_1, 64 s
+  const music = createMenuMusic({ ...env, rng: () => 0.0, isHidden: () => false });
   music.noteGesture();
   await tick();
+  assert.equal(music.getState().trackId, 'song_rasa');
+  env.fire(Math.max(...env.pendingMs()));   // preload
+  await tick();
+  env.fire(Math.min(...env.pendingMs()));   // crossfade into menu_1 (64 s)
+  await tick();
+  for (const ms of env.pendingMs().filter((x) => x <= (CROSSFADE_SECONDS + 0.05) * 1000 + 1)) env.fire(ms);
+  assert.equal(music.getState().trackId, 'menu_1');
   env.advanceTime(30);
   music.setTabHidden(true);
   assert.deepEqual(env.pendingMs().filter((x) => x > 1000), [], 'no advance while paused');
@@ -453,13 +463,38 @@ function createRotationEnv({ failIds = [] } = {}) {
 }
 {
   // A track that fails to load is skipped; the next one plays.
-  const env = createRotationEnv({ failIds: ['menu_1'] });
+  const env = createRotationEnv({ failIds: ['song_rasa'] });
   const music = createMenuMusic({ ...env, rng: () => 0.0, isHidden: () => false });
   music.noteGesture();
   await tick(); await tick(); await tick();
   assert.equal(music.getState().state, 'playing');
-  assert.equal(music.getState().trackId, 'menu_2');
+  assert.notEqual(music.getState().trackId, 'song_rasa');
   music.dispose();
+}
+{
+  // If every song fails to load, the instrumental loops still play.
+  const env = createRotationEnv({ failIds: ['song_rasa', 'song_autogkol', 'song_glenti'] });
+  const music = createMenuMusic({ ...env, rng: () => 0.0, isHidden: () => false });
+  music.noteGesture();
+  for (let n = 0; n < 8; n++) await tick();
+  assert.equal(music.getState().state, 'playing');
+  assert.ok(MENU_TRACKS.some((t) => t.id === music.getState().trackId), music.getState().trackId);
+  music.dispose();
+}
+{
+  // Every visit starts with a song, whatever rng says.
+  for (const r of [0.0, 0.3, 0.5, 0.7, 0.99]) {
+    const env = createRotationEnv();
+    const music = createMenuMusic({ ...env, rng: () => r, isHidden: () => false });
+    music.noteGesture();
+    await tick();
+    assert.equal(music.getState().trackKind, 'song', `rng ${r}: ${music.getState().trackId}`);
+    music.leaveMenu();
+    music.enterMenu();
+    await tick();
+    assert.equal(music.getState().trackKind, 'song', `second visit, rng ${r}`);
+    music.dispose();
+  }
 }
 {
   // Leaving the menu mid-crossfade clears the advance timers and stops the fading track;

@@ -1,6 +1,6 @@
 // Gapless Web Audio background music for the title, menu, settings and team-select screens.
-// A shuffled rotation of instrumental loops and sung songs: a loop plays LOOP_PASSES passes, a song plays once,
-// then the next track crossfades in (never the same track twice in a row).
+// A rotation that alternates sung songs and instrumental loops: every menu visit starts with a song, a song plays
+// once, then a loop plays LOOP_PASSES passes, then another song (never the same track twice in a row).
 // Prefers Vorbis OGG for sample-accurate looping; falls back to MP3 with exact loop bounds
 // offset for encoder padding on browsers without OGG support (e.g. older iOS Safari).
 import {
@@ -43,7 +43,7 @@ export const FADE_IN_SECONDS = 0.55;
 export const TOGGLE_FADE_SECONDS = 0.2;
 export const HIDE_FADE_SECONDS = 0.08;
 export const CROSSFADE_SECONDS = 1.5;
-export const LOOP_PASSES = 2;
+export const LOOP_PASSES = 1;
 export const PRELOAD_LEAD_SECONDS = 20;
 
 export function preferOgg(audioProbe) {
@@ -141,8 +141,13 @@ export function createMenuMusic(deps = {}) {
     return inMenu && gestureUnlocked && !tabHidden && Boolean(isSoundOn()) && Boolean(isMusicOn());
   }
 
-  function pickTrack(excludeId = null) {
-    const pool = tracks.length > 1 && excludeId ? tracks.filter((t) => t.id !== excludeId) : tracks;
+  // With `after` given, alternate kinds: a song after a loop or at the start of a visit (after = null), a loop
+  // after a song. With after === undefined, any track. Falls back to any track if the wanted kind has none left.
+  function pickTrack(excludeId = null, after) {
+    const any = tracks.length > 1 && excludeId ? tracks.filter((t) => t.id !== excludeId) : tracks;
+    const wantSong = after !== undefined && !isSong(after);
+    const kind = after === undefined ? any : any.filter((t) => isSong(t) === wantSong);
+    const pool = kind.length ? kind : any;
     const raw = Number(rng());
     const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(0.999999999, raw)) : 0;
     return pool[Math.floor(clamped * pool.length)] ?? pool[0];
@@ -174,7 +179,7 @@ export function createMenuMusic(deps = {}) {
       : Math.max(0, LOOP_PASSES * len - playedSec);
     preloadTimer = setTimer(() => {
       preloadTimer = null;
-      if (!queuedTrack || queuedTrack.id === track.id) queuedTrack = pickTrack(track.id);
+      if (!queuedTrack || queuedTrack.id === track.id) queuedTrack = pickTrack(track.id, track);
       loadBuffer(queuedTrack, format()).catch(() => {});
     }, Math.max(0, remaining - PRELOAD_LEAD_SECONDS) * 1000);
     advanceTimer = setTimer(() => {
@@ -185,7 +190,7 @@ export function createMenuMusic(deps = {}) {
 
   function crossfadeToNext() {
     if (state !== 'playing' || !activeSource || !wantsPlay()) return;
-    const next = queuedTrack && queuedTrack.id !== visitTrack?.id ? queuedTrack : pickTrack(visitTrack?.id);
+    const next = queuedTrack && queuedTrack.id !== visitTrack?.id ? queuedTrack : pickTrack(visitTrack?.id, visitTrack);
     queuedTrack = null;
     const src = activeSource;
     const g = activeGain;
@@ -384,7 +389,7 @@ export function createMenuMusic(deps = {}) {
       stopSourceNow();
     }
 
-    if (!visitTrack) visitTrack = pickTrack(lastTrackId);
+    if (!visitTrack) visitTrack = pickTrack(lastTrackId, null);
     const track = visitTrack;
     const fmt = format();
     const key = `${track.id}.${fmt}`;
@@ -407,7 +412,7 @@ export function createMenuMusic(deps = {}) {
         // A track that fails to load is skipped; give up once every track has failed in a row.
         if (++failures < tracks.length && visitTrack === track) {
           lastTrackId = track.id;
-          visitTrack = pickTrack(track.id);
+          visitTrack = pickTrack(track.id);   // any kind: if every song fails, the loops still play
           queuedTrack = null;
           beginPlay(fadeSec);
         }

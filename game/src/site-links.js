@@ -58,6 +58,7 @@ export function applySiteLinks(doc = globalThis.document) {
       a.href = game.href;
       a.target = '_blank';
       a.rel = 'noopener';
+      a.title = game.desc ? `${game.title}: ${game.desc}` : game.title;
       if (game.icon) {
         const icon = doc.createElement('span');
         icon.setAttribute('aria-hidden', 'true');

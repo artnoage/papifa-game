@@ -1,4 +1,6 @@
 // Gapless Web Audio background music for the title, menu, settings and team-select screens.
+// A shuffled rotation of instrumental loops and sung songs: a loop plays LOOP_PASSES passes, a song plays once,
+// then the next track crossfades in (never the same track twice in a row).
 // Prefers Vorbis OGG for sample-accurate looping; falls back to MP3 with exact loop bounds
 // offset for encoder padding on browsers without OGG support (e.g. older iOS Safari).
 import {
@@ -16,6 +18,15 @@ export const MENU_TRACKS = Object.freeze([
   Object.freeze({ id: 'menu_3', samples: 2880000, sampleRate: 48000, mp3DelaySamples: 1105 }), // 60.0 s
 ]);
 
+// Sung Greek songs (ACE-Step 1.5, original lyrics): played once each, with a natural ending.
+export const SONG_TRACKS = Object.freeze([
+  Object.freeze({ id: 'song_rasa', kind: 'song' }),
+  Object.freeze({ id: 'song_autogkol', kind: 'song' }),
+  Object.freeze({ id: 'song_glenti', kind: 'song' }),
+]);
+export const MUSIC_TRACKS = Object.freeze([...MENU_TRACKS, ...SONG_TRACKS]);
+export const isSong = (track) => track?.kind === 'song';
+
 export const MENU_PAGES = new Set([
   'title',
   'controls',
@@ -31,6 +42,9 @@ export const FADE_OUT_SECONDS = 0.6;
 export const FADE_IN_SECONDS = 0.55;
 export const TOGGLE_FADE_SECONDS = 0.2;
 export const HIDE_FADE_SECONDS = 0.08;
+export const CROSSFADE_SECONDS = 1.5;
+export const LOOP_PASSES = 2;
+export const PRELOAD_LEAD_SECONDS = 20;
 
 export function preferOgg(audioProbe) {
   try {
@@ -75,7 +89,7 @@ function defaultFetchTrack(url) {
 }
 
 export function createMenuMusic(deps = {}) {
-  const tracks = deps.tracks ?? MENU_TRACKS;
+  const tracks = deps.tracks ?? MUSIC_TRACKS;
   const getCtx = deps.getAudioContext ?? getAudioContext;
   const getBus = deps.getMusicBus ?? getMusicBus;
   const ensureAudio = deps.startAudio ?? defaultStartAudio;
@@ -98,6 +112,13 @@ export function createMenuMusic(deps = {}) {
   let state = 'idle'; // 'idle' | 'loading' | 'playing' | 'fading_out' | 'paused'
   let visitTrack = null;
   let pausedOffset = null;
+  let lastTrackId = null;   // the track that played last, never picked again straight away
+  let queuedTrack = null;   // the next track in the rotation, picked (and preloaded) before the current one ends
+  let playedSec = 0;        // how long the current loop track has played this visit (for LOOP_PASSES)
+  let failures = 0;         // consecutive tracks that failed to load; stop after trying each once
+  let advanceTimer = null;
+  let preloadTimer = null;
+  const fadingOut = new Map(); // timer id -> { src, g }: tracks crossfading out
   let loadSeq = 0;
 
   let activeSource = null;
@@ -120,10 +141,70 @@ export function createMenuMusic(deps = {}) {
     return inMenu && gestureUnlocked && !tabHidden && Boolean(isSoundOn()) && Boolean(isMusicOn());
   }
 
-  function pickTrack() {
+  function pickTrack(excludeId = null) {
+    const pool = tracks.length > 1 && excludeId ? tracks.filter((t) => t.id !== excludeId) : tracks;
     const raw = Number(rng());
     const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(0.999999999, raw)) : 0;
-    return tracks[Math.floor(clamped * tracks.length)] ?? tracks[0];
+    return pool[Math.floor(clamped * pool.length)] ?? pool[0];
+  }
+
+  function clearAdvanceTimers() {
+    if (advanceTimer !== null) { clearTimer(advanceTimer); advanceTimer = null; }
+    if (preloadTimer !== null) { clearTimer(preloadTimer); preloadTimer = null; }
+  }
+
+  function stopFadingNow() {
+    for (const [id, { src, g }] of fadingOut) {
+      clearTimer(id);
+      try { src.stop(); } catch {}
+      try { src.disconnect(); } catch {}
+      try { g?.disconnect(); } catch {}
+    }
+    fadingOut.clear();
+  }
+
+  // After a song's end (or LOOP_PASSES passes of a loop), crossfade into the next track; preload it shortly before.
+  function scheduleAdvance(track, bounds, offset) {
+    clearAdvanceTimers();
+    if (tracks.length < 2) return;
+    const len = bounds.loopEnd - bounds.loopStart;
+    if (!(len > 0)) return;
+    const remaining = isSong(track)
+      ? Math.max(0, bounds.loopEnd - offset)
+      : Math.max(0, LOOP_PASSES * len - playedSec);
+    preloadTimer = setTimer(() => {
+      preloadTimer = null;
+      if (!queuedTrack || queuedTrack.id === track.id) queuedTrack = pickTrack(track.id);
+      loadBuffer(queuedTrack, format()).catch(() => {});
+    }, Math.max(0, remaining - PRELOAD_LEAD_SECONDS) * 1000);
+    advanceTimer = setTimer(() => {
+      advanceTimer = null;
+      crossfadeToNext();
+    }, Math.max(0, remaining - CROSSFADE_SECONDS) * 1000);
+  }
+
+  function crossfadeToNext() {
+    if (state !== 'playing' || !activeSource || !wantsPlay()) return;
+    const next = queuedTrack && queuedTrack.id !== visitTrack?.id ? queuedTrack : pickTrack(visitTrack?.id);
+    queuedTrack = null;
+    const src = activeSource;
+    const g = activeGain;
+    activeSource = null;
+    activeGain = null;
+    rampGain(g, 0, CROSSFADE_SECONDS);
+    const id = setTimer(() => {
+      fadingOut.delete(id);
+      try { src.stop(); } catch {}
+      try { src.disconnect(); } catch {}
+      try { g?.disconnect(); } catch {}
+    }, Math.ceil((CROSSFADE_SECONDS + 0.05) * 1000));
+    fadingOut.set(id, { src, g });
+    lastTrackId = visitTrack?.id ?? null;
+    visitTrack = next;
+    playedSec = 0;
+    pausedOffset = null;
+    state = 'idle';
+    beginPlay(CROSSFADE_SECONDS);
   }
 
   function currentPlaybackOffset() {
@@ -145,6 +226,7 @@ export function createMenuMusic(deps = {}) {
 
   function stopSourceNow() {
     clearStopTimer();
+    clearAdvanceTimers();
     const src = activeSource;
     const g = activeGain;
     activeSource = null;
@@ -244,10 +326,11 @@ export function createMenuMusic(deps = {}) {
     if (!ctx || !bus || !wantsPlay()) return;
     stopSourceNow();
 
-    const bounds = computeLoopBounds(track, fmt, buffer.duration);
+    const song = isSong(track);
+    const bounds = song ? { loopStart: 0, loopEnd: Math.max(0, buffer.duration) } : computeLoopBounds(track, fmt, buffer.duration);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.loop = true;
+    src.loop = !song;
     src.loopStart = bounds.loopStart;
     src.loopEnd = bounds.loopEnd;
 
@@ -283,6 +366,8 @@ export function createMenuMusic(deps = {}) {
     startedAtCtxTime = now;
     startedOffset = offset;
     state = 'playing';
+    failures = 0;
+    scheduleAdvance(track, bounds, offset);
   }
 
   function beginPlay(fadeSec = fadeInSeconds) {
@@ -299,7 +384,7 @@ export function createMenuMusic(deps = {}) {
       stopSourceNow();
     }
 
-    if (!visitTrack) visitTrack = pickTrack();
+    if (!visitTrack) visitTrack = pickTrack(lastTrackId);
     const track = visitTrack;
     const fmt = format();
     const key = `${track.id}.${fmt}`;
@@ -317,7 +402,15 @@ export function createMenuMusic(deps = {}) {
         startBufferPlayback(track, fmt, buffer, fadeSec);
       })
       .catch(() => {
-        if (seq === loadSeq && state === 'loading') state = 'idle';
+        if (seq !== loadSeq || state !== 'loading') return;
+        state = 'idle';
+        // A track that fails to load is skipped; give up once every track has failed in a row.
+        if (++failures < tracks.length && visitTrack === track) {
+          lastTrackId = track.id;
+          visitTrack = pickTrack(track.id);
+          queuedTrack = null;
+          beginPlay(fadeSec);
+        }
       });
   }
 
@@ -325,6 +418,9 @@ export function createMenuMusic(deps = {}) {
     loadSeq++;
     if (state === 'playing' && activeSource) {
       pausedOffset = currentPlaybackOffset();
+      const ctx = getCtx();
+      if (ctx) playedSec += Math.max(0, ctx.currentTime - startedAtCtxTime);
+      clearAdvanceTimers();
       fadeOutAndStop(fadeSec, 'paused');
     } else if (state === 'loading') {
       state = 'paused';
@@ -358,7 +454,10 @@ export function createMenuMusic(deps = {}) {
       return;
     }
     inMenu = true;
+    if (visitTrack) lastTrackId = visitTrack.id;
     visitTrack = null;
+    queuedTrack = null;
+    playedSec = 0;
     pausedOffset = null;
     loadSeq++;
     stopSourceNow();
@@ -369,9 +468,14 @@ export function createMenuMusic(deps = {}) {
   function leaveMenu() {
     if (!inMenu) return;
     inMenu = false;
+    if (visitTrack) lastTrackId = visitTrack.id;
     visitTrack = null;
+    queuedTrack = null;
+    playedSec = 0;
     pausedOffset = null;
     loadSeq++;
+    clearAdvanceTimers();
+    stopFadingNow();
     if (activeSource) {
       fadeOutAndStop(fadeOutSeconds, 'idle');
     } else {
@@ -424,6 +528,9 @@ export function createMenuMusic(deps = {}) {
       soundEnabled: Boolean(isSoundOn()),
       musicEnabled: Boolean(isMusicOn()),
       trackId: visitTrack?.id ?? null,
+      trackKind: visitTrack ? (isSong(visitTrack) ? 'song' : 'loop') : null,
+      nextTrackId: queuedTrack?.id ?? null,
+      lastTrackId,
       format: chosenFormat,
       loadedTracks: [...bufferCache.keys()],
       targetGain: gainLevel,
@@ -434,6 +541,7 @@ export function createMenuMusic(deps = {}) {
   function dispose() {
     loadSeq++;
     stopSourceNow();
+    stopFadingNow();
     unsubAudio?.();
     state = 'idle';
   }

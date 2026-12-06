@@ -146,7 +146,7 @@ npm run build
 
 - **[Three.js](https://threejs.org/)** (`0.170.0`) — MIT License (vendored with pinned SHA-256 verification by `scripts/build-web.mjs`).
 - **[Electron](https://www.electronjs.org/)** & **Chromium** — MIT License (Electron) and BSD-style / open-source third-party licences (Chromium, bundled inside built desktop packages via `electron-builder`).
-- **Menu music:** Music generated with ACE-Step 1.5 (MIT-licensed model, instrumental text-to-music).
+- **Menu music:** Music generated with ACE-Step 1.5 (MIT-licensed model, text-to-music): three instrumental loops and three songs with original Greek lyrics («Ράσα και μπάλα», «Αυτογκόλ», «Γλέντι στη μονή»).
 - **Fonts:** system UI and serif font stacks only (`system-ui`, `Georgia`, `"Times New Roman"`); no third-party font files are bundled or fetched.
 
 ### Parody & Cameo Notice

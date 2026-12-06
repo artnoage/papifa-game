@@ -219,8 +219,9 @@ const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
     const musicFiles = readdirSync(musicDir).sort();
     assert.deepEqual(
       musicFiles,
-      ['menu_1.mp3', 'menu_1.ogg', 'menu_2.mp3', 'menu_2.ogg', 'menu_3.mp3', 'menu_3.ogg'],
-      'staged assets/music must contain all 3 tracks in OGG and MP3',
+      ['menu_1.mp3', 'menu_1.ogg', 'menu_2.mp3', 'menu_2.ogg', 'menu_3.mp3', 'menu_3.ogg',
+        'song_autogkol.mp3', 'song_autogkol.ogg', 'song_glenti.mp3', 'song_glenti.ogg', 'song_rasa.mp3', 'song_rasa.ogg'],
+      'staged assets/music must contain all 6 tracks (3 loops, 3 songs) in OGG and MP3',
     );
   } finally {
     rmSync(tmpStage, { recursive: true, force: true });

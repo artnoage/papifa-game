@@ -20,12 +20,13 @@
 <body>
 <main id="front" data-page="title">
   <header class="front-bar">
+    <a id="site-home" class="site-home" hidden></a>
     <span class="wordmark"><i class="crest" aria-hidden="true">✚</i> Papifa</span>
     <button type="button" id="menu-back" hidden><span aria-hidden="true">←</span> Back</button>
   </header>
   <div class="front-stage">
     <section class="front-page intro-page" id="title-page" aria-labelledby="game-title">
-      <h1 id="game-title" tabindex="-1"><span class="game-name">Papifa<span class="title-colon">:</span></span> <span class="game-subtitle">The orthodox way<br>to play soccer</span></h1>
+      <h1 id="game-title" tabindex="-1"><span class="game-name">Papifa<span class="title-colon">:</span></span> <span class="game-subtitle">The orthodox way <br>to play soccer</span></h1>
       <nav class="title-actions" aria-label="Main menu">
         <button class="primary-action" type="button" id="new-game">New game <span aria-hidden="true">→</span></button>
         <button type="button" class="menu-option" id="menu-gameplay" aria-describedby="versions-note">Gameplay <span id="gameplay-state"></span></button>
@@ -206,7 +207,10 @@
       <p id="kickoff-error" class="form-feedback" role="status"></p>
     </section>
   </div>
-  <p class="versions-note" id="versions-note"><span>Papifa has two versions, <b>Arcade</b> and <b>Simulation</b>. On a phone the default is Arcade: more fun, less pressure. For the pro experience, play on a computer.</span></p>
+  <footer class="title-footer">
+    <p class="versions-note" id="versions-note"><span>Papifa has two versions, <b>Arcade</b> and <b>Simulation</b>. On a phone the default is Arcade: more fun, less pressure. For the pro experience, play on a computer.</span></p>
+    <nav id="site-promo" class="site-promo" aria-label="More games" hidden></nav>
+  </footer>
 </main>
 <div id="match-shell" tabindex="-1" hidden>
 <div id="network-status" role="status" hidden>

@@ -18,6 +18,7 @@ import { FIELDS, matchSetup } from './fields.js';
 import { defaultControlDevice, showControlDevice, showGameplay } from './control-guide.js';
 import { createDeviceClaim, deviceLabel, isTouchOnlyDevice } from './device-claim.js';
 import { createRoomLobby } from './online-room.js';
+import { applySiteLinks } from './site-links.js';
 
 const $ = id => document.getElementById(id);
 const front = $('front');
@@ -38,6 +39,7 @@ let starting = false;
 let teamsPadRaf = 0;
 let tutorialPadRaf = 0;
 initAudio();
+applySiteLinks();
 const menuMusic = createMenuMusic();
 menuMusic.attachBrowserListeners();
 if (typeof window !== 'undefined') window.__papifaMusic = menuMusic;

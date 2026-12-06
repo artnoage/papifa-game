@@ -63,7 +63,9 @@ export function usage() {
   --ref <commit>     Git commit/ref to build (default: PAPIFA_REF or HEAD)
   --worktree         Build uncommitted files from game/ (marks release id as "<commit>-dirty"; requires --stage)
   --relay <url|none> Bake a WebSocket relay URL (default: PAPIFA_RELAY_URL, or deploy/relay.json if present, else none)
-  --no-relay         Build with no relay configured (direct invite-code WebRTC only)
+  --no-relay         Build with no relay configured (direct invite-code WebRTC only); also implies --site none
+  --site <file|none> Title-screen site links (home button, other games) from a JSON file
+                     (default: deploy/site.json if present, unless --no-relay)
   --target <dir>     Publish target directory on Linux (default: PAPIFA_WEB_TARGET or /srv/www/papifa)
   --help, -h         Show this help`;
 }
@@ -105,6 +107,40 @@ export function readPrivateRelayDefault(repo = DEFAULT_REPO) {
   return data?.relayUrl ? normalizeBuildRelayUrl(data.relayUrl) : null;
 }
 
+// Title-screen site links (see game/src/site-links.js). Paths only: no other origins, so a release never links out.
+const SITE_PATH = /^\/(?!\/)[A-Za-z0-9._~\-/]*$/;
+export function validateSiteConfig(data) {
+  if (!data || typeof data !== 'object') throw new Error('Site config must be a JSON object');
+  const out = {};
+  if (data.home) {
+    if (!SITE_PATH.test(data.home.href ?? '') || !String(data.home.label ?? '').trim()) {
+      throw new Error('Site config "home" needs a same-site path href and a label');
+    }
+    out.home = { href: data.home.href, label: String(data.home.label).trim() };
+  }
+  if (data.promo) {
+    const games = Array.isArray(data.promo.games) ? data.promo.games : [];
+    for (const g of games) {
+      if (!SITE_PATH.test(g?.href ?? '') || !String(g?.title ?? '').trim()) {
+        throw new Error('Each site config promo game needs a same-site path href and a title');
+      }
+    }
+    out.promo = {
+      label: String(data.promo.label ?? '').trim(),
+      games: games.map((g) => ({ href: g.href, title: String(g.title).trim(), desc: String(g.desc ?? '').trim(), icon: String(g.icon ?? '').trim() })),
+    };
+  }
+  return out;
+}
+
+export function resolveSiteConfig(opts, repo = DEFAULT_REPO) {
+  if (opts.site === 'none') return null;
+  if (opts.site !== undefined) return validateSiteConfig(JSON.parse(readFileSync(opts.site, 'utf8')));
+  if (opts.relay === 'none') return null;          // --no-relay: the neutral build (itch.io, desktop) carries no site links
+  const cfgPath = join(repo, 'deploy', 'site.json');
+  return existsSync(cfgPath) ? validateSiteConfig(JSON.parse(readFileSync(cfgPath, 'utf8'))) : null;
+}
+
 export function parseArgs(argv, env = process.env) {
   const opts = {
     stage: null,
@@ -114,6 +150,7 @@ export function parseArgs(argv, env = process.env) {
     relay: env.PAPIFA_RELAY_URL !== undefined ? env.PAPIFA_RELAY_URL : undefined,
     relayExplicit: env.PAPIFA_RELAY_URL !== undefined,
     target: env.PAPIFA_WEB_TARGET || '/srv/www/papifa',
+    site: undefined,
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -139,6 +176,10 @@ export function parseArgs(argv, env = process.env) {
     } else if (a === '--no-relay') {
       opts.relay = 'none';
       opts.relayExplicit = true;
+    } else if (a === '--site') {
+      const val = argv[++i];
+      if (val === undefined) throw new Error('--site needs a JSON file or "none"');
+      opts.site = val;
     } else if (a === '--target') {
       const dir = argv[++i];
       if (!dir) throw new Error('--target needs a directory');
@@ -173,7 +214,7 @@ export function buildReleaseId(shortSha, worktree = false) {
   return shortSha;
 }
 
-export function rewriteIndexHtml(html, rel, { relayUrl = null } = {}) {
+export function rewriteIndexHtml(html, rel, { relayUrl = null, site = null } = {}) {
   const m = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
   if (!m) throw new Error('index.html has no import map');
   const imap =
@@ -203,11 +244,12 @@ export function rewriteIndexHtml(html, rel, { relayUrl = null } = {}) {
   }
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
   const relayMeta = relay ? `\n<meta name="papifa-relay" content="${relay.url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">` : '';
+  const siteMeta = site ? `\n<meta name="papifa-site" content="${JSON.stringify(site).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')}">` : '';
   const base = `<base href="r/${rel}/">`;
   const charsetTag = '<meta charset="utf-8">';
   const charsetIdx = out.indexOf(charsetTag);
   if (charsetIdx !== -1) {
-    out = out.slice(0, charsetIdx) + `${charsetTag}\n${meta}${relayMeta}\n${base}` + out.slice(charsetIdx + charsetTag.length);
+    out = out.slice(0, charsetIdx) + `${charsetTag}\n${meta}${relayMeta}${siteMeta}\n${base}` + out.slice(charsetIdx + charsetTag.length);
   }
   out = out.replaceAll(
     '<link rel="manifest" href="manifest.webmanifest">',
@@ -489,6 +531,7 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
   const relayConfig = opts.relayExplicit
     ? normalizeBuildRelayUrl(opts.relay)
     : readPrivateRelayDefault(repo);
+  const siteConfig = resolveSiteConfig(opts, repo);
 
   const stage = mkdtempSync(join(tmpdir(), 'papifa-web-stage-'));
   const srcTmp = opts.worktree ? null : mkdtempSync(join(tmpdir(), 'papifa-web-src-'));
@@ -562,7 +605,7 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
 
     // 3. Point the import map at the vendored copy and inject the Content-Security-Policy.
     const indexPath = join(stage, 'index.html');
-    const rewritten = rewriteIndexHtml(readFileSync(indexPath, 'utf8'), rel, { relayUrl: relayConfig?.url ?? null });
+    const rewritten = rewriteIndexHtml(readFileSync(indexPath, 'utf8'), rel, { relayUrl: relayConfig?.url ?? null, site: siteConfig });
     writeFileSync(indexPath, rewritten, 'utf8');
 
     // Nothing in the release may reach another origin.

@@ -16,6 +16,8 @@ import {
   readPrivateRelayDefault,
   resolveCacheDir,
   rewriteIndexHtml,
+  resolveSiteConfig,
+  validateSiteConfig,
 } from './build-web.mjs';
 import {
   buildMultiSizeIcoFromPng512,
@@ -100,6 +102,21 @@ const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const outWithRelay = rewriteIndexHtml(sampleHtml, '33acec1441', { relayUrl: 'wss://relay.example/papifa/net' });
   assert.ok(outWithRelay.includes("connect-src 'self' wss://relay.example data: blob:;"));
   assert.ok(outWithRelay.includes('<meta name="papifa-relay" content="wss://relay.example/papifa/net">'));
+
+  // Site links: injected only when given, escaped, paths only; --no-relay builds never carry them.
+  assert.ok(!outNoRelay.includes('papifa-site'), 'builds without a site config omit papifa-site meta');
+  const site = validateSiteConfig({ home: { href: '/', label: 'Home & "co"' }, promo: { label: 'More', games: [{ href: '/other/', title: 'Other <game>' }] } });
+  const outWithSite = rewriteIndexHtml(sampleHtml, '33acec1441', { site });
+  const siteMeta = outWithSite.match(/<meta name="papifa-site" content="([^"]*)">/);
+  assert.ok(siteMeta, 'site meta injected');
+  assert.ok(!siteMeta[1].includes('<'), 'site meta escapes <');
+  assert.deepEqual(JSON.parse(siteMeta[1].replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&amp;', '&')), site);
+  for (const bad of ['https://evil.example/', '//evil.example/', 'javascript:alert(1)', 'relative/']) {
+    assert.throws(() => validateSiteConfig({ home: { href: bad, label: 'x' } }), /same-site path/, `rejects home href ${bad}`);
+    assert.throws(() => validateSiteConfig({ promo: { games: [{ href: bad, title: 'x' }] } }), /same-site path/, `rejects game href ${bad}`);
+  }
+  assert.equal(resolveSiteConfig({ relay: 'none' }), null, '--no-relay implies no site links');
+  assert.equal(resolveSiteConfig({ site: 'none' }), null, '--site none');
 
   const imapMatch = outNoRelay.match(/<script type="importmap">([\s\S]*?)<\/script>/);
   assert.ok(imapMatch);

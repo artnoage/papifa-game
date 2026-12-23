@@ -1,10 +1,12 @@
 // Three.js view of the match. Each priest is a PriestView: a GLB with named clips when one exists
 // (assets/models/<id>.glb, clips named as in CLIPS), otherwise a procedural placeholder.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { drawnTexture } from './drawn-texture.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { PLAYER, BALL, TEAMS, CLIP_REF_SPEED } from './config.js';
 import { addCourtyard } from './courtyard.js';
+import { loadGLB, loadKit } from './match-assets.js';
+import { HORSE_FILE, isFetched } from './preload.js';
 import { createPitchTarget } from './pitch-target.js';
 import { createPlayerIndicator } from './player-indicator.js';
 import { createSlideSpray } from './slide-spray.js';
@@ -41,11 +43,11 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
   const foundGlow = (() => {
     const c = document.createElement('canvas');
     c.width = c.height = 64;
-    const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    const g = c.getContext('2d', { willReadFrequently: true }), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     grad.addColorStop(0, 'rgba(255,236,170,1)'); grad.addColorStop(0.35, 'rgba(255,190,90,0.55)'); grad.addColorStop(1, 'rgba(255,160,60,0)');
     g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: new THREE.CanvasTexture(c), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+      map: drawnTexture(g), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
     sprite.scale.setScalar(1.5);
     sprite.visible = false;
@@ -113,14 +115,15 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
   }
 
   const views = [];                              // fixed roster slots, reused on replay
-  const glbCache = new Map();
-  const kitTexCache = new Map();
-  const loader = new GLTFLoader();
-  const texLoader = new THREE.TextureLoader();
-  // Preload St George's white horse GLB once so summoning the prayer mounts with zero pop-in.
-  const HORSE_GLB_URL = 'assets/models/st_george_horse.glb';
-  glbCache.resolved = new Map();
-  glbCache.set(HORSE_GLB_URL, loader.loadAsync(HORSE_GLB_URL).then((g) => { glbCache.resolved.set(HORSE_GLB_URL, g); return g; }).catch(() => null));
+  const assets = createMatchAssets();
+  assets.model(HORSE_FILE);                      // St George's charger: summoning him must not wait for a download
+  function viewFor(slot, p) {
+    if (!views[slot]) {
+      views[slot] = new PriestView(p, assets, teams[p.team]);
+      scene.add(views[slot].root);
+    }
+    return views[slot];
+  }
   const isRidingSlot = (m, slot) => !!(
     m?.prayersEnabled && slot >= 0 && slot < (m.players?.length ?? 0)
     && m.prayers?.[m.players[slot].team]?.active === 'george'
@@ -129,6 +132,16 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
 
   const ac = new AbortController();
   const { signal } = ac;
+  // The browser can take the graphics card away (driver reset, memory full, GPU process crash). three.js keeps the
+  // scene in memory and uploads it again on the first frame after the context comes back.
+  let contextLost = false;
+  function contextChanged(lost) {
+    contextLost = lost;
+    renderer.domElement.style.visibility = lost ? 'hidden' : '';     // browsers paint a dead canvas white
+    opts.onContext?.(!lost);
+  }
+  renderer.domElement.addEventListener('webglcontextlost', () => contextChanged(true), { signal });
+  renderer.domElement.addEventListener('webglcontextrestored', () => contextChanged(false), { signal });
   function resize() {
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h);
@@ -138,11 +151,11 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
   }
   addEventListener('resize', resize, { signal });
   let zoom = 0.8;                                 // mouse wheel / pinch-free zoom: closer shows the motion, farther shows the play
-  addEventListener('wheel', (e) => { zoom = THREE.MathUtils.clamp(zoom * (e.deltaY > 0 ? 1.08 : 1 / 1.08), 0.5, 1.5); }, { passive: true, signal });
+  addEventListener('wheel', (e) => { if (!container.hidden) zoom = THREE.MathUtils.clamp(zoom * (e.deltaY > 0 ? 1.08 : 1 / 1.08), 0.5, 1.5); }, { passive: true, signal });
   // V cycles camera presets (C is chip shot): broadcast, close (shows the priests' motion), wide (shows the whole play)
   const ZOOMS = [0.8, 0.5, 1.15];
   let zoomIdx = 0;
-  addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat) { zoomIdx = (zoomIdx + 1) % ZOOMS.length; zoom = ZOOMS[zoomIdx]; } }, { signal });
+  addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat && !container.hidden) { zoomIdx = (zoomIdx + 1) % ZOOMS.length; zoom = ZOOMS[zoomIdx]; } }, { signal });
   resize();
 
   const camPos = new THREE.Vector3(0, 30, 30), camLook = new THREE.Vector3();
@@ -366,7 +379,89 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
     if (r.t >= r.end) replay = null;
   }
 
+  // ---------- before kick-off ----------
+  // Build, upload and compile everything the match can show, on the still hidden canvas, so that no frame in play
+  // pays for a first use. Models whose download did not finish in time are skipped: their priests start as
+  // placeholders and change when the file arrives. Works in small steps, so the menu stays responsive.
+  async function prepare(m, warmOthers = null) {
+    try { await prepareAll(m, warmOthers); } finally { assets.warm = warmLate; }
+  }
+  async function prepareAll(m, warmOthers) {
+    const alive = () => !signal.aborted && !contextLost;
+    venue ??= buildVenue(scene, renderer, teams, m.pitch, lowQuality, handheld);
+    await breathe();
+    if (venue.ready) await within(venue.ready, 3000);
+    for (const [slot, p] of [...m.players, m.referee].entries()) {
+      if (!alive()) return;
+      const v = viewFor(slot, p);
+      if (isFetched(v.modelFile)) await within(v.dressed, 3000);
+      await breathe();
+    }
+    prayerFx.draw(null, m.pitch, m);                          // builds the goal glows
+    updateBroadcastCamera(m, 0, true);
+    keepOverlayColours();
+    // After the overlay colours, like a horse that is summoned in play: its glow looks the same and needs no new shader.
+    if (isFetched(HORSE_FILE) && await within(assets.model(HORSE_FILE), 3000)) views[0].ensureHorse();
+    if (!alive()) return;
+    await compile(scene, camera);
+    for (const t of texturesOf(scene)) {
+      if (!alive()) return;
+      renderer.initTexture(t);
+      await breathe();
+    }
+    await warmOthers?.(renderer, compile);
+    if (!alive()) return;
+    drawEverythingOnce();
+    render(m, 0);
+    await graphicsIdle();
+  }
+  const compile = (target, cam, into = null) => within(renderer.compileAsync(target, cam, into).catch(() => null), 8000);
+  function texturesOf(root) {
+    const textures = new Set();
+    root.traverse((o) => {
+      for (const mat of [o.material].flat()) if (mat) for (const v of Object.values(mat)) if (v?.isTexture && v.image) textures.add(v);
+    });
+    return textures;
+  }
+  // A model that arrives during the match (slow line) is compiled and uploaded in small steps, one model after another,
+  // while its placeholder plays on.
+  let lateModels = Promise.resolve();
+  function warmLate(model) {
+    lateModels = lateModels.then(async () => {
+      if (signal.aborted || contextLost) return;
+      await compile(model, camera, scene);
+      for (const t of texturesOf(model)) {
+        await within(new Promise((resolve) => { requestAnimationFrame(resolve); }), 200);
+        if (signal.aborted || contextLost) return;
+        renderer.initTexture(t);
+      }
+    }).catch(() => { /* drawn cold instead */ });
+    return lateModels;
+  }
+  // compile() cannot know the shadow pass, and drivers finish a shader only when it draws: draw the hidden things too.
+  function drawEverythingOnce() {
+    const undo = [];
+    scene.traverse((o) => {
+      const { visible, frustumCulled } = o;
+      undo.push(() => { o.visible = visible; o.frustumCulled = frustumCulled; });
+      o.visible = true; o.frustumCulled = false;
+      if (o.isInstancedMesh && o.count === 0) { undo.push(() => { o.count = 0; }); o.count = 1; }
+      const g = o.geometry;
+      if (g?.isInstancedBufferGeometry && g.instanceCount === 0) { undo.push(() => { g.instanceCount = 0; }); g.instanceCount = 1; }
+    });
+    renderer.render(scene, camera);
+    for (const back of undo) back();
+  }
+  async function graphicsIdle(cap = 4000) {
+    const gl = renderer.getContext(), sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), end = Date.now() + cap;
+    if (!sync) return;
+    gl.flush();
+    while (!gl.isContextLost() && Date.now() < end && gl.clientWaitSync(sync, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((r) => setTimeout(r, 8));
+    gl.deleteSync(sync);
+  }
+
   function render(m, dt) {
+    if (contextLost) return;
     venue ??= buildVenue(scene, renderer, teams, m.pitch, lowQuality, handheld);
     venue.update?.(dt, m);
     if (replay) { renderReplay(dt); return; }
@@ -384,8 +479,7 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
     spray?.record(m, m.t - HISTORY_S);
     if (dt > 0 && (m.phase === 'play' || m.phase === 'goal')) prayerFx.record(m);
     for (const [slot, p] of actors.entries()) {
-      let v = views[slot];
-      if (!v) { v = views[slot] = new PriestView(p, loader, glbCache, texLoader, kitTexCache, teams[p.team]); scene.add(v.root); }
+      const v = viewFor(slot, p);
       v.update(p, dt, ballProxy, m.phase, slot, m.t, isRidingSlot(m, slot));
       // A replay can open mid-slide. Save the clip time actually drawn alongside the turf contact.
       if (snapshots && v.currentName === 'slide') snapshots[slot].slideClipTime = v.current.time;
@@ -467,7 +561,7 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
     };
   }
   return {
-    render, pitchTarget, startOpening, opening: () => opening !== null, skipOpening: () => { opening = null; },
+    render, prepare, lost: () => contextLost, pitchTarget, startOpening, opening: () => opening !== null, skipOpening: () => { opening = null; },
     startReplay, replaying: () => replay !== null, replayTime: () => replay ? replay.t : null, skipReplay: () => { replay = null; },
     recordPrayerEvents: (m, events) => {
       prayerFx.recordEvents(m, events);
@@ -493,13 +587,7 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
         });
       };
       collect(scene);
-      if (glbCache.resolved) {
-        for (const g of glbCache.resolved.values()) collect(g?.scene);
-        glbCache.resolved.clear();
-      }
-      glbCache.clear();
-      kitTexCache.forEach((p) => p?.then?.((t) => t?.dispose?.()).catch(() => {}));
-      kitTexCache.clear();
+      assets.dispose(collect);
       disposeVenueLookCache();
       disposePitchsideCache();
       for (const t of texs) t.dispose();
@@ -508,6 +596,56 @@ export function createRenderer(container, teams = TEAMS, opts = {}) {
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
+    },
+  };
+}
+
+// Resolve after `ms` at the latest, with undefined: preparation never blocks a match.
+function within(promise, ms) {
+  let timer;
+  return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+}
+// Let the page handle input and paint between two pieces of work (unlike a timer, not slowed down in a background tab).
+function breathe() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(0);
+  });
+}
+
+// A copy with its own bones. The parts of a body (robe, skin, beard) move with the same bones, but the plain clone gives
+// each part a skeleton of its own: share one, so the bones are computed and uploaded once per frame, not three or four times.
+function cloneModel(source) {
+  const model = SkeletonUtils.clone(source), shared = new Map();
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const same = shared.get(o.skeleton.boneInverses);
+    if (same && same.bones.every((bone, i) => bone === o.skeleton.bones[i])) o.skeleton = same;
+    else shared.set(o.skeleton.boneInverses, o.skeleton);
+  });
+  return model;
+}
+
+// The parsed models and robes of one match, each loaded once and shared by its priests.
+function createMatchAssets() {
+  const models = new Map(), parsed = new Map(), kits = new Map();
+  return {
+    parsed,
+    warm: null,                 // set once the match is on: what to do with a model before it is shown
+    model(url) {
+      if (!models.has(url)) models.set(url, loadGLB(url).then((gltf) => { if (gltf) parsed.set(url, gltf); return gltf; }));
+      return models.get(url);
+    },
+    kit(id, kit) {
+      const key = `${id}_${kit}`;
+      if (!kits.has(key)) kits.set(key, loadKit(id, kit));
+      return kits.get(key);
+    },
+    dispose(collect) {
+      for (const gltf of parsed.values()) collect(gltf.scene);
+      for (const kit of kits.values()) kit.then((map) => map?.dispose());
+      models.clear(); parsed.clear(); kits.clear();
     },
   };
 }
@@ -702,7 +840,7 @@ export function buildMirroredClip(srcScene, srcClip, newName) {
 }
 
 class PriestView {
-  constructor(p, loader, cache, texLoader, kitTexCache, kit) {
+  constructor(p, assets, kit) {
     this.root = new THREE.Group();
     this.root.name = p.info.id;
     this.bodyPivot = new THREE.Group();
@@ -738,41 +876,28 @@ class PriestView {
     this._sprVelX = p.vel?.x || 0;
     this._sprVelZ = p.vel?.z || 0;
     this._sprClip = 'idle';
-    this._glbCache = cache;
-    this._loader = loader;
+    this._assets = assets;
     this.riding = false;
     this.horse = null;
     this.ridePoseBones = null;
-    this.tryGLB(p, loader, cache, texLoader, kitTexCache, kit);
+    this.modelFile = `assets/models/${p.info.id}.glb`;
+    this.dressed = this.dress(p, assets, kit);                // resolves when the model has replaced the placeholder
   }
 
-  tryGLB(p, loader, cache, texLoader, kitTexCache, kit) {
-    const url = `assets/models/${p.info.id}.glb`;
-    if (!cache.has(url)) cache.set(url, loader.loadAsync(url).catch(() => null));
-    let kitPromise = Promise.resolve(null);
-    if (kit && texLoader && kitTexCache) {
-      const texUrl = `assets/textures/${p.info.id}_${kit.kit}.webp`;
-      if (!kitTexCache.has(texUrl)) {
-        kitTexCache.set(texUrl, texLoader.loadAsync(texUrl).then((t) => {
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.flipY = false;
-          return t;
-        }).catch(() => null));
-      }
-      kitPromise = kitTexCache.get(texUrl);
-    }
-    Promise.all([cache.get(url), kitPromise]).then(([gltf, kitTex]) => {
+  dress(p, assets, kit) {
+    return Promise.all([assets.model(this.modelFile), kit ? assets.kit(p.info.id, kit.kit) : null]).then(async ([gltf, kitTex]) => {
       if (!gltf) return;
       // Build and cache exact skeletal right-dive and right-parry clips once per unique GLB (zero scale.x = -1 hack!).
-      if (!gltf.userData.diveRClip) {
+      // Only keepers dive and parry.
+      if (p.isGK && !gltf.userData.diveRClip) {
         const diveClip = gltf.animations.find((c) => c.name === 'dive');
         if (diveClip) gltf.userData.diveRClip = buildMirroredClip(gltf.scene, diveClip, 'dive_R');
       }
-      if (!gltf.userData.parryRClip) {
+      if (p.isGK && !gltf.userData.parryRClip) {
         const parryClip = gltf.animations.find((c) => c.name === 'parry');
         if (parryClip) gltf.userData.parryRClip = buildMirroredClip(gltf.scene, parryClip, 'parry_R');
       }
-      const model = SkeletonUtils.clone(gltf.scene);
+      const model = cloneModel(gltf.scene);
       model.traverse((o) => {
         if (!o.isMesh) return;
         o.castShadow = true;
@@ -791,6 +916,7 @@ class PriestView {
         // Away robes below the kit-contrast floor, and team colours must read exactly as authored.
         if (o.material) o.material.toneMapped = false;
       });
+      if (assets.warm) await assets.warm(model);
       this.bodyPivot.remove(this.proc.group);
       this.bodyPivot.add(model);
       // Cache posed knuckle/hand bones (prefer middle_01 so ball sits cleanly between cupped palms during `catch`).
@@ -798,8 +924,8 @@ class PriestView {
       this.handBoneR = model.getObjectByName('middle_01R') || model.getObjectByName('middle_01.R') || model.getObjectByName('handR') || model.getObjectByName('hand.R');
       this.mixer = new THREE.AnimationMixer(model);
       this.actions = Object.fromEntries(gltf.animations.map((c) => [c.name, this.mixer.clipAction(c)]));
-      if (gltf.userData.diveRClip) this.actions.dive_R = this.mixer.clipAction(gltf.userData.diveRClip);
-      if (gltf.userData.parryRClip) this.actions.parry_R = this.mixer.clipAction(gltf.userData.parryRClip);
+      if (p.isGK && gltf.userData.diveRClip) this.actions.dive_R = this.mixer.clipAction(gltf.userData.diveRClip);
+      if (p.isGK && gltf.userData.parryRClip) this.actions.parry_R = this.mixer.clipAction(gltf.userData.parryRClip);
       // per-clip reference ground speed from glTF animation extras ({"refSpeed": m/s}); config defaults otherwise
       this.refSpeed = { ...CLIP_REF_SPEED };
       for (const a of gltf.parser?.json?.animations ?? []) if (a.name && a.extras?.refSpeed > 0) this.refSpeed[a.name] = a.extras.refSpeed;
@@ -810,7 +936,7 @@ class PriestView {
 
   ensureHorse() {
     if (this.horse) return this.horse;
-    this.horse = new HorseView(this._loader, this._glbCache);
+    this.horse = new HorseView(this._assets);
     this.root.add(this.horse.root);
     return this.horse;
   }
@@ -1241,7 +1367,7 @@ function applySeatedRidePose(table, poseArms = true, speed = 0) {
 }
 
 class HorseView {
-  constructor(loader, cache) {
+  constructor(assets) {
     this.root = new THREE.Group();
     this.root.name = 'StGeorgeHorseRoot';
     this.root.visible = false;
@@ -1265,19 +1391,13 @@ class HorseView {
     this.root.add(aura);
     this.aura = aura;
 
-    const url = 'assets/models/st_george_horse.glb';
-    if (!cache.resolved) cache.resolved = new Map();
-    if (!cache.has(url)) cache.set(url, loader.loadAsync(url).then((g) => { cache.resolved.set(url, g); return g; }).catch(() => null));
-    if (cache.resolved.has(url)) {
-      this._attachGltf(cache.resolved.get(url));
-    } else {
-      cache.get(url).then((gltf) => this._attachGltf(gltf));
-    }
+    if (assets.parsed.has(HORSE_FILE)) this._attachGltf(assets.parsed.get(HORSE_FILE));
+    else assets.model(HORSE_FILE).then((gltf) => this._attachGltf(gltf));
   }
 
   _attachGltf(gltf) {
     if (!gltf || this.model) return;
-    const model = SkeletonUtils.clone(gltf.scene);
+    const model = cloneModel(gltf.scene);
     model.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
@@ -2429,11 +2549,11 @@ function animatePlaceholder(v, p, dt, state) {
 // ---------- ball ----------
 function ballTexture() {
   const c = document.createElement('canvas'); c.width = 128; c.height = 64;
-  const x = c.getContext('2d');
+  const x = c.getContext('2d', { willReadFrequently: true });
   x.fillStyle = '#f5f0e6'; x.fillRect(0, 0, 128, 64);
   x.fillStyle = '#b8862b';
   for (let i = 0; i < 8; i++) { x.beginPath(); x.arc((i * 16 + 8) % 128, i % 2 ? 18 : 46, 7, 0, Math.PI * 2); x.fill(); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const t = drawnTexture(x); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 

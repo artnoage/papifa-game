@@ -5,8 +5,9 @@
 // Static venue instances are merged into spatially culled BufferGeometry batches by material
 // (separating the east-goal landmark so it frustum-culls during midfield broadcast play).
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { drawnTexture } from './drawn-texture.js';
 import { addPitch } from './courtyard.js';
+import { loadGLB } from './match-assets.js';
 import { GeometryBatch } from './courtyard-buildings.js';
 import { bannerTexture, randomSource, turfSize } from './courtyard-textures.js';
 import { addSkyAndRidges, advanceClouds, DETAIL, detailMaterial, LOOKS, SKIES, tagDetail, withCloudShadows } from './venue-look.js';
@@ -35,14 +36,13 @@ function cornerGroups(r, pitch, x, { spacing, keep }, rows = 1) {
   return groups;
 }
 
-const venueLoader = new GLTFLoader();
 const venueCache = new Map();
 
 function loadVenueGLB(url) {
   if (!venueCache.has(url)) {
-    venueCache.set(url, venueLoader.loadAsync(url).catch((err) => {
-      console.warn('Venue GLB load failed:', url, err);
-      return null;
+    venueCache.set(url, loadGLB(url).then((gltf) => {
+      if (!gltf) venueCache.delete(url);      // the next match may try again
+      return gltf;
     }));
   }
   return venueCache.get(url);
@@ -51,11 +51,11 @@ function loadVenueGLB(url) {
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  return c.getContext('2d');
+  return c.getContext('2d', { willReadFrequently: true });
 }
 
 function makeTex(ctx, anisotropy = 1, repeat = false) {
-  const map = new THREE.CanvasTexture(ctx.canvas);
+  const map = drawnTexture(ctx);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = anisotropy;
   if (repeat) map.wrapS = map.wrapT = THREE.RepeatWrapping;

@@ -3,6 +3,7 @@
 // Everything here is generated from canvases at load time (no image assets). The low tier
 // (?quality=low) keeps the plain materials, so it is never heavier than before.
 import * as THREE from 'three';
+import { drawnTexture } from './drawn-texture.js';
 import { randomSource } from './courtyard-textures.js';
 
 // Late-afternoon light per venue. The sun sits behind the broadcast camera, low enough for long
@@ -74,7 +75,7 @@ function tileNoise(size, random, periods, weights) {
 }
 
 function dataTexture(ctx) {
-  const map = new THREE.CanvasTexture(ctx.canvas);
+  const map = drawnTexture(ctx);
   map.colorSpace = THREE.NoColorSpace;          // raw multipliers, not colours
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   return map;
@@ -317,7 +318,7 @@ export function skyTexture(sky, sunDir, low) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const gradient = ctx.createLinearGradient(0, 0, 0, h);
   for (const [stop, color] of sky.stops) gradient.addColorStop(stop, color);
   gradient.addColorStop(1, sky.stops[sky.stops.length - 1][1]);
@@ -354,7 +355,7 @@ export function skyTexture(sky, sunDir, low) {
       ellipse(x + dx, y + dy, rx, ry, [[0, rgba(cl.color, 0.34 + 0.2 * lit)], [0.55, rgba(cl.color, 0.18 + 0.1 * lit)], [1, rgba(cl.color, 0)]]);
     }
   }
-  const map = new THREE.CanvasTexture(c);
+  const map = drawnTexture(ctx);
   map.colorSpace = THREE.SRGBColorSpace;
   return map;
 }

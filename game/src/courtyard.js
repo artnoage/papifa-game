@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drawnTexture } from './drawn-texture.js';
 import { addBuildings, bannerXs, GeometryBatch, terracePlace, terraceSections } from './courtyard-buildings.js';
 import { createCrowd, crowdRow, CROWD_PALETTES } from './crowd.js';
 import { addPitchside, iconTexture } from './pitchside.js';
@@ -132,13 +133,13 @@ function groundShadows(trees, sunSide, pitch) {
   // shadow map for the ball, goals and the moving players.
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
-  const ctx = canvas.getContext('2d'), shade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }), shade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
   shade.addColorStop(0, 'rgba(43,48,43,.43)');
   shade.addColorStop(.55, 'rgba(47,53,46,.29)');
   shade.addColorStop(1, 'rgba(47,53,46,0)');
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, 64, 64);
-  const map = new THREE.CanvasTexture(canvas);
+  const map = drawnTexture(ctx);
   map.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
   const geometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);

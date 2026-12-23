@@ -19,6 +19,7 @@ import { defaultControlDevice, showControlDevice, showGameplay } from './control
 import { createDeviceClaim, deviceLabel, isTouchOnlyDevice } from './device-claim.js';
 import { createRoomLobby } from './online-room.js';
 import { applySiteLinks } from './site-links.js';
+import { preload, squadFiles } from './preload.js';
 
 const $ = id => document.getElementById(id);
 const front = $('front');
@@ -145,28 +146,62 @@ const claim = createDeviceClaim({
   },
 });
 
+// ---------- loading ahead ----------
+// The title page fetches the players quietly; once somebody is about to play, everything else follows: the code,
+// the chosen pitch, the commentary and the cameos.
+let titleSeen = false;
+function loadAhead(options = setup) {
+  if (activeMatch) return;
+  FIELDS[options.field].load().catch(() => {});
+  import('./main.js').then(({ matchFiles }) => {
+    const { players, extras } = matchFiles(options);
+    preload([...players, ...extras]);
+  }).catch(() => { /* kick-off asks again and reports it */ });
+}
+function loadPlayers() {
+  if (titleSeen) return;
+  titleSeen = true;
+  const start = () => (globalThis.requestIdleCallback ?? setTimeout)(() => preload(squadFiles(setup.size)), { timeout: 2000 });
+  if (document.readyState === 'complete') start();
+  else addEventListener('load', start, { once: true });
+}
+
+// Build the match behind the menu, say how far it is, and switch over once it is complete.
+async function openMatch(options, say, current = () => true) {
+  const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS[options.field].load()]);
+  if (!current()) return;
+  const game = startGame(options, buildVenue);
+  await game.prepare((share) => say(share < 1 ? `Loading pitch… ${Math.round(share * 100)}%` : 'Almost ready…'));
+  if (!current()) { game.dispose(); return; }
+  front.hidden = true;
+  $('match-shell').hidden = false;
+  activeMatch = game;
+  game.begin();
+  $('match-shell').focus({ preventScroll: true });
+}
+function closeMatch() {
+  activeMatch?.dispose();
+  activeMatch = null;
+  front.hidden = false;
+  $('match-shell').hidden = true;
+  menuMusic.enterMenu();
+}
+
 // Online matches are 2-human (CPU level is unused); invite codes pack all 5 difficulty levels cleanly.
 const room = createRoomLobby(() => ({ ...setup, kit: team.id, level }), async (settings, online, current) => {
   menuMusic.leaveMenu();
-  const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS[settings.field].load()]);
-  if (!current()) return;
-  front.hidden = true;
-  $('match-shell').hidden = false;
   try {
-    activeMatch = startGame({
+    await openMatch({
       ...settings,
       devices: claim.devices(),
       online,
       onReturnToMenu: () => { room.leave(); returnToMenu(); },
-    }, buildVenue);
-    $('match-shell').focus({ preventScroll: true });
+    }, (text) => { if (current()) $('room-status').textContent = text; }, current);
   } catch (error) {
-    front.hidden = false;
-    $('match-shell').hidden = true;
-    menuMusic.enterMenu();
+    closeMatch();
     throw error;
   }
-}, returnToMenu);
+}, returnToMenu, loadAhead);
 
 function openRoom(mode) {
   room.open(mode);
@@ -335,10 +370,7 @@ async function startTutorial(padIndex) {
   $('tutorial-status').textContent = 'Loading pitch…';
   $('tutorial-error').textContent = '';
   try {
-    const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS.courtyard.load()]);
-    front.hidden = true;
-    $('match-shell').hidden = false;
-    activeMatch = startGame({
+    await openMatch({
       size: 5,
       field: 'courtyard',
       gameplay: 'sim',
@@ -347,12 +379,9 @@ async function startTutorial(padIndex) {
       devices: [{ type: 'gamepad', index: padIndex }, null],
       tutorial: true,
       onReturnToMenu: returnToMenu,
-    }, buildVenue);
-    $('match-shell').focus({ preventScroll: true });
+    }, (text) => { $('tutorial-status').textContent = text; });
   } catch {
-    front.hidden = false;
-    $('match-shell').hidden = true;
-    menuMusic.enterMenu();
+    closeMatch();
     $('tutorial-error').textContent = 'The pitch could not load. Check your connection and reload to try again.';
   } finally {
     starting = false;
@@ -372,6 +401,9 @@ function showPage(page, focus = true) {
   if (page === 'players') claim.activate();
   if (page === 'teams') { buildLineup(); showLineup(); showTeam(); startTeamsPadPoll(); }
   if (page === 'tutorial') startTutorialPadPoll();
+  if (page === 'title') loadPlayers();
+  else if (page === 'tutorial') loadAhead({ size: 5, field: 'courtyard', tutorial: true });
+  else if (['players', 'teams', 'room'].includes(page)) loadAhead();
   front.scrollTop = 0;
   if (focus) $(page + '-page').querySelector('h1').focus({ preventScroll: true });
   if (page === 'title' && !navigator.maxTouchPoints && matchMedia('(min-width: 701px) and (prefers-reduced-motion: no-preference)').matches) {
@@ -433,15 +465,9 @@ async function kickOff() {
   const st = claim.state();
   const devices = st.ready ? st.devices : [defaultControlDevice(), null];
   try {
-    const [{ startGame }, buildVenue] = await Promise.all([import('./main.js'), FIELDS[setup.field].load()]);
-    front.hidden = true;
-    $('match-shell').hidden = false;
-    activeMatch = startGame({ ...setup, mode: st.mode, devices, level, onReturnToMenu: returnToMenu }, buildVenue);
-    $('match-shell').focus({ preventScroll: true });
+    await openMatch({ ...setup, mode: st.mode, devices, level, onReturnToMenu: returnToMenu }, (text) => { $('kickoff-label').textContent = text; });
   } catch {
-    front.hidden = false;
-    $('match-shell').hidden = true;
-    menuMusic.enterMenu();
+    closeMatch();
     $('kickoff-error').textContent = 'The pitch could not load. Check your connection and reload to try again.';
   } finally {
     starting = false;
@@ -549,11 +575,12 @@ $('menu-gameplay').addEventListener('click', () => setGameplay(setup.gameplay ==
 $('match-gameplay').addEventListener('change', chooseGameplay);
 $('controls-gameplay')?.addEventListener('change', chooseGameplay);
 showGameplayChoice();
-$('match-field').addEventListener('change', e => { setup.field = e.target.value; setParam('field', setup.field); });
+$('match-field').addEventListener('change', e => { setup.field = e.target.value; setParam('field', setup.field); loadAhead(); });
 $('match-size').addEventListener('change', e => {
   setup.size = Number(e.target.value);
   setParam('size', e.target.value);
   showLineup();
+  loadAhead();
 });
 $('kick-off').addEventListener('click', kickOff);
 showSound();

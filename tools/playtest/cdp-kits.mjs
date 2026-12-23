@@ -86,8 +86,7 @@ export async function checkBroadcastKits({ url, out, send, evaluate, shot }) {
   const kits = await evaluate(`kitActors.map(actor => {
     const maps = {};
     actor.traverse(o => { if (o.isSkinnedMesh && o.material.map) {
-      const i = o.material.map.image;
-      maps[o.material.name] = (i.currentSrc || i.src || 'embedded').split('/').pop();
+      maps[o.material.name] = o.material.map.name || 'embedded';
     } });
     return { id: actor.name, maps };
   })`);

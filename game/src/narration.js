@@ -1,6 +1,7 @@
 // Match narration playback: priority queue, cooldowns, SFX ducking, lazy per-language MP3 loading,
 // kit-based goal lines, neutral Local 2P wrap-ups, vs-AI/online win-loss lines, and optional priest call-out hook.
 import { readPreference, savePreference } from './preferences.js';
+import { fetchBytes, fetchFile, preload } from './preload.js';
 import { getAudioContext, getNarrationBus, narrationVolume, onAudioChange, setNarrationDuck, soundEnabled, startAudio } from './audio.js';
 
 export const GREEK_COMMENTATORS = ['el', 'el-church', 'el-street'];
@@ -152,6 +153,17 @@ export function pickGreekCommentator(random = Math.random) {
   return GREEK_COMMENTATORS[Math.floor(random() * GREEK_COMMENTATORS.length) % GREEK_COMMENTATORS.length];
 }
 
+// With "Random" the commentator of the next match is drawn ahead of time, so his lines are there at kick-off.
+let nextCommentator = null;
+export function plannedNarration(pref = narrationLang()) {
+  return pref === 'random' ? (nextCommentator ??= pickGreekCommentator()) : pref;
+}
+function takeCommentator() {
+  const lang = plannedNarration('random');
+  nextCommentator = null;
+  return lang;
+}
+
 // Preference resolution with migration from narration.v2:
 // - saved v3 value in NARRATION_LANGS wins;
 // - legacy v2 'en' / 'off' stays as is; legacy v2 'el' becomes 'random' so existing players hear the new commentators;
@@ -186,6 +198,14 @@ export function clipUrl(lang, clipId) {
   return `assets/narration/${lang}/${clipId}.mp3`;
 }
 
+// Every line one commentator can say, the most likely first.
+export function narrationFiles(lang) {
+  const cat = NARRATION_CLIPS[lang];
+  if (!cat) return [];
+  const ids = PREFETCH_BUCKET_ORDER.flatMap((bucket) => (Array.isArray(cat[bucket]) ? cat[bucket] : []));
+  return [...ids, ...Object.values(cat.priest ?? {})].map((id) => clipUrl(lang, id));
+}
+
 // Pure, deterministic narration queue engine (injectable timers/playback for unit tests and browser runtime).
 export function createNarrationEngine({
   lang = 'random',
@@ -196,8 +216,9 @@ export function createNarrationEngine({
   stopClip = () => {},
   onDuck = () => {},
   catalog = NARRATION_CLIPS,
+  pickCommentator = () => pickGreekCommentator(random),
 } = {}) {
-  const resolveActive = (pref) => (pref === 'random' ? pickGreekCommentator(random) : pref);
+  const resolveActive = (pref) => (pref === 'random' ? pickCommentator() : pref);
   let prefLang = NARRATION_LANGS.includes(lang) ? lang : 'random';
   let currentLang = resolveActive(prefLang);
   let active = null;       // { lang, clipId, category, priority, handle, token }
@@ -379,7 +400,7 @@ export function createNarrationEngine({
     pendingShot = null;
     pending = null;
     if (prefLang === 'random') {
-      currentLang = pickGreekCommentator(random);
+      currentLang = pickCommentator();
     }
   }
 
@@ -524,7 +545,7 @@ export function getNarrationDebug() {
   return lastBrowserNarration ? lastBrowserNarration.getStats() : null;
 }
 
-// Browser runtime wrapper: Web Audio decoding, lazy per-language fetch after kickoff, and SFX ducking.
+// Browser runtime wrapper: one language's lines kept in memory as MP3, decoded when first spoken, and SFX ducking.
 export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false } = {}) {
   const buffers = new Map();     // `${lang}/${clipId}` -> AudioBuffer
   const inflight = new Map();    // `${lang}/${clipId}` -> Promise<AudioBuffer|null>
@@ -532,7 +553,6 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
   const playedHistory = [];
   const prefetchedLangs = new Set();
   let matchStarted = false;
-  let prefetchRunId = 0;
   let disposed = false;
 
   async function loadBuffer(lang, clipId) {
@@ -547,10 +567,8 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
         const ctx = getAudioContext();
         if (!ctx || disposed) return null;
         fetchedUrls.add(url);
-        const res = await fetch(url);
-        if (!res.ok || disposed) return null;
-        const ab = await res.arrayBuffer();
-        if (disposed) return null;
+        const ab = await fetchBytes(url, { first: true });
+        if (!ab || disposed) return null;
         const buf = await ctx.decodeAudioData(ab);
         if (disposed) return null;
         buffers.set(key, buf);
@@ -565,29 +583,11 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
     return p;
   }
 
-  async function prefetchLanguage(lang) {
+  // Kick-off has already waited for these (main.js); a language picked in the pause menu arrives here.
+  function prefetchLanguage(lang) {
     if (!matchStarted || lang === 'off' || prefetchedLangs.has(lang)) return;
-    const cat = NARRATION_CLIPS[lang];
-    if (!cat) return;
     prefetchedLangs.add(lang);
-    const myRun = ++prefetchRunId;
-    const ids = [];
-    for (const bucket of PREFETCH_BUCKET_ORDER) {
-      const list = cat[bucket];
-      if (Array.isArray(list)) ids.push(...list);
-    }
-    if (cat.priest && typeof cat.priest === 'object') {
-      ids.push(...Object.values(cat.priest));
-    }
-    // Lazy low-concurrency fetch waves so kickoff and frame pacing stay smooth.
-    const WAVE = 3;
-    for (let i = 0; i < ids.length; i += WAVE) {
-      if (disposed || myRun !== prefetchRunId || engine.lang !== lang) {
-        prefetchedLangs.delete(lang);
-        return;
-      }
-      await Promise.all(ids.slice(i, i + WAVE).map((id) => loadBuffer(lang, id)));
-    }
+    for (const url of narrationFiles(lang)) { fetchedUrls.add(url); fetchFile(url); }
   }
 
   function playClip(lang, clipId, onDone) {
@@ -636,6 +636,7 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
 
   const engine = createNarrationEngine({
     lang: narrationLang(),
+    pickCommentator: takeCommentator,
     getEnabled: () => soundEnabled() && narrationVolume() > 0,
     playClip,
     stopClip,
@@ -651,6 +652,15 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
   });
 
   const api = {
+    // Before kick-off: decode the opening lines, so the first words are not late.
+    prepare() {
+      const opening = NARRATION_CLIPS[engine.lang]?.kickoff ?? [];
+      return Promise.all(opening.map((id) => loadBuffer(engine.lang, id)));
+    },
+    // At full time: fetch the next commentator's lines for a possible rematch.
+    prepareRematch() {
+      preload(narrationFiles(plannedNarration()));
+    },
     beginMatch() {
       if (matchStarted) return;
       matchStarted = true;
@@ -674,7 +684,6 @@ export function createMatchNarration({ teams, localTeam = 0, isLocal2P = false }
     dispose() {
       disposed = true;
       engine.stop();
-      prefetchRunId++;
       unsubLang();
       unsubAudio();
       buffers.clear();

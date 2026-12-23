@@ -74,14 +74,14 @@ export function createPrayerApparition(root) {
   const history = []; // { t, team, kind }
 
   function preload() {
-    if (preloaded || typeof Image === 'undefined') return;
+    if (preloaded || typeof Image === 'undefined') return Promise.resolve();
     preloaded = true;
-    for (const src of Object.values(ICON_SRC)) {
+    return Promise.all(Object.values(ICON_SRC).map((src) => {
       const im = new Image();
       im.src = src;
-      im.decode?.().catch(() => {});
       preloadedImages.push(im);
-    }
+      return im.decode?.().catch(() => {});
+    }));
   }
 
   function reset() {

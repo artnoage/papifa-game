@@ -172,6 +172,8 @@ export function createOnlineSession(socket, role, now = () => performance.now())
   return {
     role,
     get round() { return round; },
+    // Host: the guest's match is on screen (it answers the first snapshots with its input).
+    get guestPlaying() { return host && lastSeq >= 0; },
     get connected() { return peer && (!!link?.alive || socket?.readyState === 1); },
     // 'direct' while the WebRTC link carries the match, else 'relay'.
     get transport() { return link?.alive ? 'direct' : 'relay'; },

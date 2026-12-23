@@ -3,6 +3,7 @@
 // painted icon, and brass candle stands with flickering flames. Static parts are one merged
 // vertex-coloured mesh; the icon is one small textured quad; the flames are one tiny draw.
 import * as THREE from 'three';
+import { drawnTexture } from './drawn-texture.js';
 import { GeometryBatch } from './courtyard-buildings.js';
 
 let iconCache = null;
@@ -14,7 +15,7 @@ export function iconTexture() {
   if (iconCache) return iconCache;
   const c = document.createElement('canvas');
   c.width = 128; c.height = 160;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   // Gilded ground with a darker border, a haloed saint in a red cloak over a blue tunic.
   const gold = g.createLinearGradient(0, 0, 128, 160);
   gold.addColorStop(0, '#e9c46a'); gold.addColorStop(0.5, '#d4a64a'); gold.addColorStop(1, '#b8862f');
@@ -37,7 +38,7 @@ export function iconTexture() {
   g.fillStyle = '#c99a72'; g.fillRect(58, 104, 12, 8);
   g.fillStyle = '#8a1f1f'; g.font = 'bold 12px serif'; g.textAlign = 'center';
   g.fillText('Ο', 30, 34); g.fillText('ΑΓ', 98, 34);
-  const map = new THREE.CanvasTexture(c);
+  const map = drawnTexture(g);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 2;
   iconCache = map;

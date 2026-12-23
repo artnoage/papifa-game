@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadGLB, loadKit } from './match-assets.js';
 
 // One idle roster model on the title screen. Other pages use the small rendered poster.
 export async function showPriest(host, signal) {
-  const gltf = await new GLTFLoader().loadAsync('assets/models/ioannis.glb');
+  const gltf = await loadGLB('assets/models/ioannis.glb');
+  if (!gltf) return;                                          // the roster poster stays
   const model = gltf.scene;
   const materials = new Set(), textures = new Set(), geometries = new Set();
   model.traverse(o => {
@@ -24,11 +25,10 @@ export async function showPriest(host, signal) {
   }
   if (signal.aborted) { dispose(); return; }
   try {
-    const kit = await new THREE.TextureLoader().loadAsync('assets/textures/ioannis_home.webp');
+    const kit = await loadKit('ioannis', 'home');
+    if (!kit) { dispose(); return; }
     textures.add(kit);
     if (signal.aborted) { dispose(); return; }
-    kit.colorSpace = THREE.SRGBColorSpace;
-    kit.flipY = false;
     for (const mat of materials) if (mat.name === 'Mat_Body' || mat.name === 'Mat_VestmentPrimary') mat.map = kit;
     const scene = new THREE.Scene();
     scene.add(model, new THREE.HemisphereLight(0xfff5dd, 0x72876a, 1.5));
@@ -54,6 +54,8 @@ export async function showPriest(host, signal) {
     size = new ResizeObserver(resize); size.observe(host);
     host.append(renderer.domElement);
     signal.addEventListener('abort', dispose, { once: true });
+    // The browser took the graphics card away: back to the poster.
+    renderer.domElement.addEventListener('webglcontextlost', () => { if (!signal.aborted) dispose(); }, { once: true });
     let last = 0, elapsed = 0;
     function draw(now) {
       if (signal.aborted) return;

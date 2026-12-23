@@ -6,10 +6,12 @@ export const FIELDS = {
   },
   meteora: {
     name: 'Meteora cliff-top',
+    files: ['assets/models/venue_meteora.glb'],
     load: () => import('./venues-extra.js').then(module => module.addMeteora),
   },
   winter: {
     name: 'Winter monastery',
+    files: ['assets/models/venue_winter.glb'],
     load: () => import('./venues-extra.js').then(module => module.addWinterMonastery),
   },
 };

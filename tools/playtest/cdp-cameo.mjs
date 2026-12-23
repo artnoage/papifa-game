@@ -1,5 +1,5 @@
 // Browser E2E verification & 4x CPU throttle benchmark for Task G real-time 3D cameos:
-// 1. Lazy loading: zero assets/cameos/ fetches on menu; GLBs load lazily after kickoff.
+// 1. Zero assets/cameos/ fetches on the title page; the models load while a match is being set up.
 // 2. With force-prob hook = 1.0:
 //    - Goal -> #1 (petsokopses) on scoring team's side, renders 3D frames, drives mouth morph, plays audio, disappears afterwards.
 //    - Strong catch -> #2 (ante_geia) on keeper's side, renders 3D frames, plays audio, disappears afterwards.
@@ -89,7 +89,7 @@ export async function runCameoPlaytest({ url, out, send, evaluate, shot }) {
   await observeGameCall(send, 'sim', 'step', '(window.cameoMatch = m, false)');
   await waitFor('!!window.cameoMatch && !!window.__papifaCameo');
 
-  // Wait for lazy-loaded cameo GLBs to finish loading after kickoff
+  // The cameo models are ready at kickoff, or soon after on a slow line
   await waitFor('window.__papifaCameo.getState().loadedModels.length >= 3', 20000);
   const loadedAfterKickoff = await evaluate('window.__papifaCameo.getState().loadedModels');
   assert.ok(loadedAfterKickoff.includes('petsokopses') && loadedAfterKickoff.includes('ante_geia') && loadedAfterKickoff.includes('karvouno'),

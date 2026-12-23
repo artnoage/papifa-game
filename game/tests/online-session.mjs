@@ -150,4 +150,17 @@ elapsed += 50; deliver();
 assert.equal(guest.round, 2);
 assert.ok(guest.present(createMatch(1, { size: 3 }))); assert.equal(guest.present(screen), null);
 host.dispose(); guest.dispose();
+// The host holds the opening until the guest's match is on screen: its first input is the sign.
+{
+  const [a, b] = pair();
+  const waiting = createOnlineSession(a, 'host', () => elapsed), loading = createOnlineSession(b, 'guest', () => elapsed);
+  assert.equal(waiting.guestPlaying, false);
+  waiting.hostSnapshot(sim, 'opening'); elapsed += 100; deliver();
+  assert.equal(waiting.guestPlaying, false, 'receiving snapshots while loading is not playing');
+  assert.equal(loading.present(screen).view, 'opening');
+  loading.guestInput({ move: { x: 0, z: 0 } }); elapsed += 100; deliver();
+  assert.equal(waiting.guestPlaying, true);
+  assert.equal(loading.guestPlaying, false);
+}
+
 console.log('Simulated 5 seconds,', count('input'), 'guest inputs,', count('snapshot'), 'host snapshots. Largest packet', Math.max(...traffic.map(x => x.bytes)), 'bytes.');

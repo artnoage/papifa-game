@@ -1,7 +1,7 @@
 // Browser E2E verification for v4 Narration (Step 4):
-// 1. Lazy loading: zero assets/narration/ fetches on gate/title/settings before kickoff.
+// 1. Zero assets/narration/ fetches on gate/title/settings: the clips load once a match is being set up.
 // 2. Settings UI: Narration English / Ελληνικά / Off + volume slider persist across reload.
-// 3. Goal plays an English clip lazily after kickoff (zero /el/ fetches); Jesus goal & Clash play right buckets.
+// 3. Goal plays an English clip (zero /el/ fetches); Jesus goal & Clash play right buckets.
 // 4. Mid-match Pause switch to Ελληνικά plays a Greek clip on the next goal.
 // 5. Narration Off plays zero clips and makes zero audio fetches on kickoff, goal, prayer, and clash.
 // 6. KeyM mutes all sound & stops narration.
@@ -31,7 +31,7 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
     width: 1280, height: 800, mobile: false, deviceScaleFactor: 1, screenWidth: 1280, screenHeight: 800,
   });
 
-  // ---------- 1. Settings UI & lazy-load check BEFORE kickoff ----------
+  // ---------- 1. Settings UI & nothing fetched on the title page ----------
   await send('Page.navigate', { url });
   await waitFor("document.querySelector('#front')?.dataset.ready === 'true' && document.querySelector('#front').dataset.page === 'title'");
   const menuFetched = await evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('assets/narration/')).length");
@@ -71,7 +71,7 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
   await observeGameCall(send, 'sim', 'step', '(window.narrMatch = m, false)');
   await waitFor('!!window.narrMatch');
 
-  // Wait for opening kickoff clip to load & play lazily in EN only (zero /el/ fetches!).
+  // Wait for the opening kickoff clip to play, in EN only (zero /el/ fetches!).
   const afterKickoff = await waitFor(`(async () => {
     const { getNarrationDebug } = await import('./src/narration.js');
     const st = getNarrationDebug();
@@ -79,7 +79,7 @@ export async function runNarrationPlaytest({ url, send, evaluate, shot }) {
   })()`, 12000);
   assert.equal(afterKickoff.lang, 'en');
   assert.ok(afterKickoff.played.some((p) => p.lang === 'en' && p.clipId.startsWith('kickoff_')), `kickoff played: ${JSON.stringify(afterKickoff.played)}`);
-  assert.ok(afterKickoff.fetchedUrls.every((u) => u.includes('/en/')), `only EN lazily fetched: ${JSON.stringify(afterKickoff.fetchedUrls.slice(0, 5))}`);
+  assert.ok(afterKickoff.fetchedUrls.every((u) => u.includes('/en/')), `only EN fetched: ${JSON.stringify(afterKickoff.fetchedUrls.slice(0, 5))}`);
 
   // ---------- 2. Goal by Nikolai plays an EN goal clip then priest_nikolai; choosing Jesus plays prayer_* ----------
   await evaluate(`(() => {

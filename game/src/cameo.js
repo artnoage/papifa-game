@@ -1,13 +1,18 @@
 // Browser 3D TV picture-in-picture cameo overlay & WebAudio AnalyserNode runtime lip-sync (Task G).
 // Pure deterministic trigger/hash logic lives in cameo-core.js so Node unit tests import it without Three.js.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { drawnTexture } from './drawn-texture.js';
 import {
   CAMEO_ENTER_S, CAMEO_EXIT_S, CAMEO_PROB, CAMEO_SPECS,
   cameoAudioLang, cameoForEvent, cameoHash01, createCameoEngine, isStrongCatchEvent,
 } from './cameo-core.js';
 import { getAudioContext, getCameoBus, setCameoDuck, soundEnabled, startAudio } from './audio.js';
 import { narrationLang } from './narration.js';
+import { loadGLB } from './match-assets.js';
+import { fetchBytes, fetchFile, isFetched } from './preload.js';
+
+// The models and voice lines the cameos of one match may need.
+export const cameoFiles = () => Object.values(CAMEO_SPECS).flatMap((spec) => [spec.glb, spec.audio[cameoAudioLang(narrationLang())]]);
 
 export { CAMEO_PROB, CAMEO_SPECS, cameoAudioLang, cameoForEvent, cameoHash01, createCameoEngine, isStrongCatchEvent };
 
@@ -24,7 +29,7 @@ function createStudioTexture(theme) {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 128;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   const rad = g.createRadialGradient(64, 46, 8, 64, 60, 88);
   rad.addColorStop(0, theme.inner);
   rad.addColorStop(0.55, theme.mid);
@@ -39,7 +44,7 @@ function createStudioTexture(theme) {
   sheen.addColorStop(1, 'rgba(0,0,0,0.42)');
   g.fillStyle = sheen;
   g.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
+  const tex = drawnTexture(g);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -159,14 +164,13 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
   cameoScene.add(hemi, key, fill, rim);
 
   const cameoCamera = new THREE.PerspectiveCamera(38, 1, 0.1, 20);
-  const loader = new GLTFLoader();
 
   const models = new Map();
   const modelPromises = new Map();
-  const audioRawCache = new Map();
   const audioBufCache = new Map();
 
   let preloaded = false;
+  let disposed = false;
   let audioSource = null;
   let analyser = null;
   let timeDomainBuf = null;
@@ -182,7 +186,8 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
     if (modelPromises.has(id)) return modelPromises.get(id);
     const spec = CAMEO_SPECS[id];
     if (!spec) return Promise.resolve(null);
-    const p = loader.loadAsync(spec.glb).then((gltf) => {
+    const p = loadGLB(spec.glb).then((gltf) => {
+      if (!gltf || disposed) return null;
       const group = new THREE.Group();
       group.name = `cameo_${id}`;
       group.visible = false;
@@ -220,21 +225,40 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
     return p;
   }
 
-  function fetchAudioBytes(url) {
-    if (audioRawCache.has(url)) return audioRawCache.get(url);
-    const p = fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
-    audioRawCache.set(url, p);
-    return p;
-  }
-
   function preload() {
     if (preloaded) return;
     preloaded = true;
     const lang = cameoAudioLang(narrationLang());
     for (const spec of Object.values(CAMEO_SPECS)) {
       loadModel(spec.id);
-      fetchAudioBytes(spec.audio[lang]);
+      fetchFile(spec.audio[lang]);
     }
+  }
+
+  // Before kick-off: build the models already downloaded and draw them once into a corner of the hidden canvas,
+  // so their shaders and textures are on the graphics card when the first cameo pops up.
+  async function prepare(renderer, compile) {
+    const ready = Object.values(CAMEO_SPECS).filter((spec) => isFetched(spec.glb));
+    preload();
+    for (const spec of ready) await loadModel(spec.id);
+    if (disposed || !models.size) return;
+    await compile(cameoScene, cameoCamera);
+    if (disposed) return;
+    for (const m of models.values()) m.group.visible = true;
+    const { autoClear } = renderer;
+    renderer.autoClear = false;
+    renderer.setScissorTest(true);
+    renderer.setViewport(0, 0, 8, 8);
+    renderer.setScissor(0, 0, 8, 8);
+    renderer.render(maskScene, maskCam);
+    for (const map of Object.values(studioTextures)) { bgMat.map = map; renderer.render(bgScene, maskCam); }
+    cameoCamera.position.set(0, 1.24, 2.2);
+    cameoCamera.lookAt(0, 1.19, 0);
+    renderer.render(cameoScene, cameoCamera);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    renderer.autoClear = autoClear;
+    for (const m of models.values()) m.group.visible = activeEntry?.id === m.spec.id;
   }
 
   function stopAudio() {
@@ -276,12 +300,12 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
     const bus = getCameoBus();
     const token = entry;
 
-    fetchAudioBytes(url).then(async (raw) => {
+    fetchBytes(url, { first: true }).then(async (raw) => {
       if (!raw || activeEntry !== token || !ctx) return;
       let buf = audioBufCache.get(url);
       if (!buf) {
         try {
-          buf = await ctx.decodeAudioData(raw.slice(0));
+          buf = await ctx.decodeAudioData(raw);
           audioBufCache.set(url, buf);
         } catch {
           return;
@@ -577,11 +601,13 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
 
   const api = {
     preload,
+    prepare,
     handleEvents,
     renderOn,
     stop: () => engine.stop(),
     reset,
     dispose() {
+      disposed = true;
       engine.stop();
       const geos = new Set(), mats = new Set(), texs = new Set();
       cameoScene.traverse((o) => {
@@ -597,7 +623,6 @@ export function createCameoOverlay(root, { isGuest = false } = {}) {
       for (const g of geos) g.dispose();
       models.clear();
       modelPromises.clear();
-      audioRawCache.clear();
       audioBufCache.clear();
       layer.remove();
       if (typeof window !== 'undefined' && window.__papifaCameo === api) window.__papifaCameo = null;

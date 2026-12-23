@@ -13,7 +13,7 @@ async function waitFor(evaluate, expression) {
 export async function reloadPage(send, evaluate) {
   const previous = await evaluate('performance.timeOrigin');
   await send('Page.reload');
-  await waitFor(evaluate, 'performance.timeOrigin !== ' + previous);
+  await waitFor(evaluate, `performance.timeOrigin !== ${previous} && document.readyState !== 'loading'`);   // the page's <base> has been read
 }
 
 async function activate(send, evaluate, selector, mobile) {
@@ -204,8 +204,8 @@ export async function checkFrontEnd({ url, send, evaluate, shot }) {
       window.kitMaps=()=>roster().map(actor=>{
         let name='',ring;
         actor.traverse(o=>{
-          if(o.isSkinnedMesh && o.material.name==='Mat_Body')name=(o.material.map.image.currentSrc || o.material.map.image.src || '').split('/').pop();
-          if(o.geometry?.type==='RingGeometry')ring=o.material.color.getHex();
+          if(o.isSkinnedMesh && o.material.name==='Mat_Body')name=o.material.map.name;
+          if(o.geometry?.type==='RingGeometry')ring??=o.material.color.getHex();   // the team ring; a saint's horse brings its own
         });return {id:actor.name,name,ring};
       });
     })()`);

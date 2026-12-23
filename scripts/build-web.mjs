@@ -7,6 +7,11 @@
 //   node scripts/build-web.mjs --worktree --stage DIR   build uncommitted game/ files (release id "<sha>-dirty")
 //
 // Needs only Node (stdlib) and Git on PATH. No curl, tar, rsync, python3, or POSIX shell tools.
+//
+// A published release (one with a relay) also gives every asset one lasting address: r/f/<content hash>.<ext>, and three.js
+// lives in r/v-<hash>/. The page loads files.js first; it sends the release's own asset paths there. So a returning
+// player downloads only what changed, and the release folder r/<commit>/ stays complete as a fallback.
+// Staged builds (downloads, desktop) and builds without a relay stay self-contained: no files.js, no store.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -15,6 +20,7 @@ import {
   constants as fsConstants,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -59,7 +65,8 @@ export const VENDOR_FILES = [
 
 export function usage() {
   return `Usage: node scripts/build-web.mjs [options]
-  --stage <dir>      Stage the release into <dir> without publishing
+  --stage <dir>      Stage the release into <dir> without publishing: self-contained, for a download or the desktop app
+  --store            With --stage: also build the per-file store of a published release, to try it out locally
   --ref <commit>     Git commit/ref to build (default: PAPIFA_REF or HEAD)
   --worktree         Build uncommitted files from game/ (marks release id as "<commit>-dirty"; requires --stage)
   --relay <url|none> Bake a WebSocket relay URL (default: PAPIFA_RELAY_URL, or deploy/relay.json if present, else none)
@@ -144,6 +151,7 @@ export function resolveSiteConfig(opts, repo = DEFAULT_REPO) {
 export function parseArgs(argv, env = process.env) {
   const opts = {
     stage: null,
+    store: false,
     ref: env.PAPIFA_REF || 'HEAD',
     refExplicit: false,
     worktree: false,
@@ -161,6 +169,8 @@ export function parseArgs(argv, env = process.env) {
       const dir = argv[++i];
       if (!dir) throw new Error('--stage needs a directory');
       opts.stage = dir;
+    } else if (a === '--store') {
+      opts.store = true;
     } else if (a === '--ref') {
       const ref = argv[++i];
       if (!ref) throw new Error('--ref needs a git commit or ref');
@@ -214,12 +224,104 @@ export function buildReleaseId(shortSha, worktree = false) {
   return shortSha;
 }
 
-export function rewriteIndexHtml(html, rel, { relayUrl = null, site = null } = {}) {
+// ---------- one lasting address per file ----------
+export const RELEASE_DIR = /^[0-9a-f]{10,40}$/;
+const contentName = (file) => sha256Hex(readFileSync(file)).slice(0, 16) + path.extname(file).toLowerCase();
+
+const FILES_JS = (table) => `// Written by scripts/build-web.mjs: assets are stored once, under a name made from their content.
+(() => {
+  const FILES = ${JSON.stringify(table)};
+  const release = new URL('./', document.baseURI), store = new URL('../f/', release).href;
+  const to = (u) => {
+    try {
+      const p = new URL(u, release);
+      if (!p.search && p.href.startsWith(release.href)) {
+        const name = FILES[decodeURIComponent(p.pathname.slice(release.pathname.length))];
+        if (name) return store + name;
+      }
+    } catch { /* not an address */ }
+    return u;
+  };
+  const get = window.fetch;
+  window.fetch = (u, o) => {
+    if (typeof u === 'string' || u instanceof URL) return get.call(window, to(u), o);
+    const moved = to(u.url);
+    return get.call(window, moved === u.url ? u : new Request(moved, u), o);
+  };
+  for (const C of [HTMLImageElement, HTMLMediaElement]) {
+    const src = Object.getOwnPropertyDescriptor(C.prototype, 'src');
+    Object.defineProperty(C.prototype, 'src', { ...src, set(v) { src.set.call(this, to(v)); } });
+  }
+})();
+`;
+
+// The release's table: its asset paths -> names in the store. Read back from files.js when linking and pruning.
+export function readFileTable(releaseDir) {
+  const file = join(releaseDir, 'files.js');
+  if (!existsSync(file)) return null;
+  return JSON.parse(readFileSync(file, 'utf8').match(/^  const FILES = (\{.*\});$/m)[1]);
+}
+
+const toStore = (text, table) => text.replace(/((?:src|href)=")([^"#?:$]+)"/g, (all, attr, file) => (table[file] ? `${attr}../f/${table[file]}"` : all));
+
+// Writes files.js and returns what the page needs to know about the store.
+export function prepareStore(appDir) {
+  const table = {};
+  for (const file of collectFiles(join(appDir, 'assets')).sort()) table[path.relative(appDir, file).split(path.sep).join('/')] = contentName(file);
+  writeFileSync(join(appDir, 'files.js'), FILES_JS(table), 'utf8');
+  // Images inside HTML that a script writes are loaded by the parser, which files.js cannot see.
+  for (const file of collectFiles(join(appDir, 'src')).filter((f) => f.endsWith('.js'))) {
+    const code = readFileSync(file, 'utf8'), moved = toStore(code, table);
+    if (moved !== code) writeFileSync(file, moved, 'utf8');
+  }
+  const three = join(appDir, 'vendor', 'three'), hash = createHash('sha256');
+  for (const file of collectFiles(three).sort()) hash.update(path.relative(three, file).split(path.sep).join('/')).update(readFileSync(file));
+  const vendor = `v-${hash.digest('hex').slice(0, 12)}`;
+  writeFileSync(join(appDir, 'vendor.txt'), vendor + '\n', 'utf8');
+  return { table, vendor };
+}
+
+// r/f/<name> are hard links to the first release that brought the file, so the store costs no disk space.
+export function linkStore(releasesDir, rel) {
+  const releaseDir = join(releasesDir, rel), store = join(releasesDir, 'f'), added = [];
+  mkdirSync(store, { recursive: true });
+  for (const [file, name] of Object.entries(readFileTable(releaseDir) ?? {})) {
+    if (existsSync(join(store, name))) continue;
+    linkSync(join(releaseDir, ...file.split('/')), join(store, name));
+    added.push(name);
+  }
+  const vendor = readFileSync(join(releaseDir, 'vendor.txt'), 'utf8').trim(), home = join(releasesDir, vendor);
+  if (!existsSync(home)) {
+    const tmp = join(releasesDir, `.${vendor}`);
+    rmSync(tmp, { recursive: true, force: true });
+    copyTree(join(releaseDir, 'vendor', 'three'), tmp, { dirMode: 0o755, fileMode: 0o644 });
+    renameSync(tmp, home);
+  }
+  return { added, bytes: added.reduce((n, name) => n + statSync(join(store, name)).size, 0) };
+}
+
+// Keep the current and the newest other releases, so open tabs and in-flight loads still resolve, and what they use
+// in the store.
+export function pruneReleases(releasesDir, current, keep = 3) {
+  const releases = readdirSync(releasesDir, { withFileTypes: true })
+    .filter((ent) => ent.isDirectory() && RELEASE_DIR.test(ent.name))
+    .map((ent) => ({ full: join(releasesDir, ent.name), mtimeMs: statSync(join(releasesDir, ent.name)).mtimeMs }))
+    .sort((a, b) => (path.basename(b.full) === current) - (path.basename(a.full) === current) || b.mtimeMs - a.mtimeMs);
+  for (const stale of releases.splice(keep)) rmSync(stale.full, { recursive: true, force: true });
+  const used = new Set(releases.flatMap(({ full }) => Object.values(readFileTable(full) ?? {})));
+  const vendors = new Set(releases.map(({ full }) => join(full, 'vendor.txt')).filter(existsSync).map((file) => readFileSync(file, 'utf8').trim()));
+  const store = join(releasesDir, 'f');
+  if (existsSync(store)) for (const name of readdirSync(store)) if (!used.has(name)) rmSync(join(store, name));
+  for (const name of readdirSync(releasesDir)) if (/^v-[0-9a-f]{12}$/.test(name) && !vendors.has(name)) rmSync(join(releasesDir, name), { recursive: true });
+}
+
+export function rewriteIndexHtml(html, rel, { relayUrl = null, site = null, store = null } = {}) {
   const m = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
   if (!m) throw new Error('index.html has no import map');
+  const three = store ? `../${store.vendor}` : './vendor/three';
   const imap =
-    '\n{ "imports": {\n  "three": "./vendor/three/three.module.js",\n' +
-    '  "three/addons/": "./vendor/three/addons/"\n} }\n';
+    `\n{ "imports": {\n  "three": "${three}/three.module.js",\n` +
+    `  "three/addons/": "${three}/addons/"\n} }\n`;
   const start = m.index + '<script type="importmap">'.length;
   const end = start + m[1].length;
   let out = html.slice(0, start) + imap + html.slice(end);
@@ -255,6 +357,11 @@ export function rewriteIndexHtml(html, rel, { relayUrl = null, site = null } = {
     '<link rel="manifest" href="manifest.webmanifest">',
     '<link rel="manifest" href="../../manifest.webmanifest">',
   );
+  if (store) {
+    out = toStore(out, store.table);
+    const first = Math.min(...['<script', '<link rel="stylesheet"'].map((tag) => out.indexOf(tag)).filter((i) => i >= 0));
+    out = `${out.slice(0, first)}<script src="files.js"></script>\n${out.slice(first)}`;
+  }
   if (out.includes('cdn.jsdelivr')) {
     throw new Error('index.html still references the CDN');
   }
@@ -605,7 +712,12 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
 
     // 3. Point the import map at the vendored copy and inject the Content-Security-Policy.
     const indexPath = join(stage, 'index.html');
-    const rewritten = rewriteIndexHtml(readFileSync(indexPath, 'utf8'), rel, { relayUrl: relayConfig?.url ?? null, site: siteConfig });
+    // A published release folder is never written again. One from before the store has no files.js: its page must do without.
+    const published = opts.stage ? null : join(resolve(opts.target), 'r', rel);
+    const hasStore = relayConfig !== null &&
+      (opts.stage ? opts.store : !existsSync(published) || existsSync(join(published, 'files.js')));
+    const store = hasStore ? prepareStore(appDir) : null;
+    const rewritten = rewriteIndexHtml(readFileSync(indexPath, 'utf8'), rel, { relayUrl: relayConfig?.url ?? null, site: siteConfig, store });
     writeFileSync(indexPath, rewritten, 'utf8');
 
     // Nothing in the release may reach another origin.
@@ -618,6 +730,7 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
     if (opts.stage) {
       const stageTarget = resolve(opts.stage);
       syncDirectory(stage, stageTarget);
+      if (store) linkStore(join(stageTarget, 'r'), rel);
       console.log(`Staged ${allFiles.length} file(s), ${sizeLabel}, in ${opts.stage}`);
       return { rel, fileCount: allFiles.length, totalBytes, outputDir: stageTarget };
     }
@@ -641,27 +754,30 @@ export async function buildWeb(opts, { repo = DEFAULT_REPO, platform = process.p
     const targetReleases = join(target, 'r');
     mkdirSync(targetReleases, { recursive: true });
     const targetRelDir = join(targetReleases, rel);
-    syncDirectory(appDir, targetRelDir, { dirMode: 0o755, fileMode: 0o644 });
+    if (existsSync(targetRelDir)) {
+      console.log(`r/${rel} is already published and stays as it is`);
+    } else {
+      const incoming = join(targetReleases, `.${rel}`);
+      rmSync(incoming, { recursive: true, force: true });
+      copyTree(appDir, incoming, { dirMode: 0o755, fileMode: 0o644 });
+      renameSync(incoming, targetRelDir);
+    }
     const now = new Date();
     utimesSync(targetRelDir, now, now);
+    if (store) {
+      const { added, bytes } = linkStore(targetReleases, rel);
+      console.log(`Store: ${added.length} new or changed asset(s), ${formatBytes(bytes)}; returning players download only these`);
+    }
 
+    // The entry page switches last, in one step.
     syncDirectory(stage, target, {
       dirMode: 0o755,
       fileMode: 0o644,
-      skipTopLevel: (name) => name.startsWith('.') || name === 'r',
+      skipTopLevel: (name) => name.startsWith('.') || name === 'r' || name === 'index.html',
     });
-
-    // Keep the three newest release folders so open tabs and in-flight loads still resolve.
-    const relDirs = readdirSync(targetReleases, { withFileTypes: true })
-      .filter((ent) => ent.isDirectory())
-      .map((ent) => {
-        const full = join(targetReleases, ent.name);
-        return { full, mtimeMs: statSync(full).mtimeMs };
-      })
-      .sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const stale of relDirs.slice(3)) {
-      rmSync(stale.full, { recursive: true, force: true });
-    }
+    copyFileEnsured(indexPath, join(target, '.index.html'), 0o644);
+    renameSync(join(target, '.index.html'), join(target, 'index.html'));
+    pruneReleases(targetReleases, rel);
 
     console.log(`Published ${allFiles.length} file(s), ${sizeLabel}, to ${target}/r/${rel} (commit ${rel})`);
     return { rel, fileCount: allFiles.length, totalBytes, outputDir: targetRelDir };

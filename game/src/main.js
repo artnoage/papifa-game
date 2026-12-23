@@ -7,12 +7,13 @@ import { createSetpieceHud, setpieceBanner } from './setpiece-hud.js';
 import { arcadeLabels } from './arcade-controls.js';
 import { createPrayerHud } from './prayer-hud.js';
 import { createPrayerApparition } from './prayer-apparition.js';
-import { createCameoOverlay } from './cameo.js';
+import { cameoFiles, createCameoOverlay } from './cameo.js';
 import { createTouchControls } from './touch.js';
 import { resolveLevel, teamsForKit } from './config.js';
 import { readPreference, savePreference } from './preferences.js';
 import { initAudio, narrationVolume, playEvents, setNarrationVolume } from './audio.js';
-import { bilingual, createMatchNarration, narrationLang, setNarrationLang, uiLanguageForNarration } from './narration.js';
+import { bilingual, createMatchNarration, narrationFiles, narrationLang, plannedNarration, setNarrationLang, uiLanguageForNarration } from './narration.js';
+import { sceneFiles, squadFiles, waitForFiles } from './preload.js';
 import { showResults } from './results.js';
 import { FIELDS } from './fields.js';
 import { MATCH } from './config.js';
@@ -21,12 +22,26 @@ import { createTutorialUi } from './tutorial-ui.js';
 
 const $ = (id) => document.getElementById(id);
 
+// Kick-off waits this long for the players and the pitch, then a little for voices and cameos. Whatever is still
+// missing keeps loading during the match; until a model is there its priest is a plain figure.
+// An online host then holds the opening until the guest has loaded too.
+const LOAD_CAP_MS = 20000, EXTRAS_CAP_MS = 4000, GUEST_CAP_MS = 25000;
+// `players` are needed to show the match at all, `extras` (commentary, cameos) can come late.
+export function matchFiles({ size, field, tutorial = false }) {
+  return {
+    players: [...squadFiles(size), ...sceneFiles(field)],
+    extras: tutorial ? [] : [...narrationFiles(plannedNarration()), ...cameoFiles()],
+  };
+}
+
+// Sets a match up behind the menu. Call prepare(), then show #match-shell and call begin().
 export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', devices = [defaultControlDevice()], online = null, kit, level, tutorial = false, onReturnToMenu = null } = {}, buildVenue) {
   const matchAc = new AbortController();
   const { signal: matchSignal } = matchAc;
   let rafId = 0;
   let closed = false;
   gameplay = gameplay === 'arcade' && !tutorial ? 'arcade' : 'sim';   // the tutorial teaches Simulation
+  const files = matchFiles({ size, field, tutorial });      // before the narration takes its commentator
   const params = new URLSearchParams(location.search);
   const netDebug = params.getAll('net').some(v => v.split(',').includes('debug'));
   // ?cameo=always shows the goal/catch cameo on every trigger instead of 1 in 5 (for trying it out).
@@ -66,6 +81,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   const view = createRenderer($('match-shell'), teams, {
     buildVenue, touchTeam: guest ? 1 : 0,
     indicatorTeams: online ? [!guest, guest] : [true, true],
+    onContext: pictureChanged,
   });
   const hud = createMatchHud($('match-shell'));
   const setpieceHud = createSetpieceHud($('match-shell'), teams.map(team => team.name));
@@ -119,6 +135,8 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     $('replay').hidden = true;
     intro.hidden = true;
     $('network-status').hidden = true;
+    clearTimeout(pictureTimer);
+    $('picture-status').hidden = true;
     $('banner').textContent = '';
     $('banner').classList.remove('clash-banner', 'own-goal-banner');
     signal.hidden = true;
@@ -237,6 +255,38 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
   initAudio();
   const DT = 1 / 60;
   let acc = 0, last = performance.now(), bannerT = 0;
+
+  // ---------- the picture is gone, or a frame failed ----------
+  // Losing the graphics card holds a local match until the picture is back (online, the other player plays on).
+  // If it does not come back by itself, only a reload helps: say so instead of showing a frozen or empty pitch.
+  let pictureTimer = 0, failingSince = 0, failureShown = false, guestDeadline = 0;
+  const reported = new Set();
+  function pictureNotice(text, reload = false) {
+    $('picture-status').querySelector('p').textContent = text;
+    $('picture-reload').hidden = !reload;
+    $('picture-status').hidden = false;
+  }
+  function pictureChanged(back) {
+    clearTimeout(pictureTimer);
+    if (closed) return;
+    resetInputs();
+    clearCharge();
+    if (back) { $('picture-status').hidden = true; acc = 0; return; }
+    pictureNotice('One moment, the picture is coming back…');
+    pictureTimer = setTimeout(pictureNotice, 6000, 'The browser lost the graphics card. Reload to play on.', true);
+  }
+  $('picture-reload').addEventListener('click', () => location.reload(), { signal: matchSignal });
+  function frameFailed(error) {
+    const text = String(error?.stack ?? error);
+    if (!reported.has(text)) { reported.add(text); console.error('Frame failed:', error); }
+    acc = 0;
+    try { clearActions(); } catch { /* the next frame tries again */ }
+    failingSince ||= Date.now();
+    if (!failureShown && Date.now() - failingSince > 2000) {      // two seconds without one good frame
+      failureShown = true;
+      pictureNotice('Something went wrong. Reload to play on.', true);
+    }
+  }
   let goalAt = null;          // match time of the last goal, until its slow-motion replay has been shown
   let signalT = 0;
   const signal = $('move-signal');
@@ -357,6 +407,7 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     banner('', 0);
     help.open = false;
     cameo.stop();
+    if (!tutorial) narration.prepareRematch();
     showResults(results, match, teams);
   }
 
@@ -398,25 +449,45 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     drawMatch(dt, frame.view === 'pause' || frame.view === 'replayPaused', [null, inp]);
   }
 
+  // The next frame is booked before this one runs: an error costs one frame, never the match.
   function frame(now) {
     if (closed) return;
+    rafId = requestAnimationFrame(frame);
+    try {
+      playFrame(now);
+      if (failureShown) $('picture-status').hidden = !view.lost();
+      failingSince = 0; failureShown = false;
+    } catch (error) { frameFailed(error); }
+  }
+
+  function playFrame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (online && !online.connected) {
       if (connected) { resetInputs(); clearCharge(); banner(guest ? 'Connection lost' : 'Waiting for guest', Infinity); }
       connected = false;
       view.render(match, 0);
-      rafId = requestAnimationFrame(frame);
       return;
     }
     if (!connected) { connected = true; banner('', 0); acc = 0; }
-    if (guest) { guestFrame(dt); if (!closed) rafId = requestAnimationFrame(frame); return; }
+    if (!online && view.lost()) return;
+    if (guest) { guestFrame(dt); return; }
+    if (guestDeadline) {
+      if (!online.guestPlaying && Date.now() < guestDeadline) {
+        banner('Waiting for guest', Infinity);
+        view.render(match, 0);
+        online.hostSnapshot(match, 'opening');
+        return;
+      }
+      guestDeadline = 0;
+      banner('', 0);
+      startOpening();
+    }
     if (view.opening()) {
       if (owners.some(({ control }) => control.padActive())) finishOpening();
       view.render(match, dt);
       if (!intro.hidden && !view.opening()) finishOpening();
       online?.hostSnapshot(match, view.opening() ? 'opening' : 'live');
-      rafId = requestAnimationFrame(frame);
       return;
     }
     const inputs = owners.map(({ control }) => control.poll());
@@ -459,7 +530,6 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
     } else if (!paused) {
       if (match.phase === 'over' && (online ? [inputs[0]] : inputs).some(input => input.passPressed || input.arcadeA || input.shootReleased)) {
         rematch();
-        rafId = requestAnimationFrame(frame);
         return;
       }
       acc += dt;
@@ -485,7 +555,6 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
       const presentation = view.replaying() ? (paused ? 'replayPaused' : 'replay') : (paused ? 'pause' : 'live');
       online.hostSnapshot(match, presentation);
     }
-    if (!closed) rafId = requestAnimationFrame(frame);
   }
 
   // Where each controlled priest's next pass or shot goes: the aim point, else the stick, else his facing.
@@ -546,9 +615,31 @@ export function startGame({ size = 5, field = 'courtyard', gameplay = 'sim', dev
       if (bannerT <= 0 && bannerQueue.length) banner(...bannerQueue.shift(), false, true);
     }
   }
-  if (guest) banner('Waiting for host', Infinity);
-  else if (tutor) { updateScoreboard(); finishOpening(); tutor.begin(match, 0); }
-  else startOpening();
-  rafId = requestAnimationFrame(frame);
-  return { dispose: teardownMatch };
+
+  // Everything the match needs, downloaded, built and warmed up. Never fails and never waits for ever.
+  async function prepare(onProgress = null) {
+    try {
+      const inTime = await waitForFiles(files.players, { cap: LOAD_CAP_MS, onProgress });
+      if (closed) return;
+      const pictures = prayerApparition.preload();
+      await waitForFiles(files.extras, { cap: inTime ? EXTRAS_CAP_MS : 0 });     // a slow line: the voices would not make it either
+      if (closed) return;
+      await view.prepare(match, tutorial ? null : cameo.prepare);
+      await Promise.race([
+        Promise.all([pictures, tutorial ? null : narration.prepare()]),
+        new Promise((resolve) => { setTimeout(resolve, 2000); }),
+      ]);
+    } catch (error) { console.warn('Starting without a full warm-up:', error); }
+  }
+  function begin() {
+    if (closed) return;
+    resetInputs();
+    last = performance.now();
+    if (guest) banner('Waiting for host', Infinity);
+    else if (online) guestDeadline = Date.now() + GUEST_CAP_MS;
+    else if (tutor) { updateScoreboard(); finishOpening(); tutor.begin(match, 0); }
+    else startOpening();
+    rafId = requestAnimationFrame(frame);
+  }
+  return { prepare, begin, dispose: teardownMatch };
 }

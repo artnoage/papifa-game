@@ -1,8 +1,8 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1a10; font-family: system-ui, sans-serif; color: #f4efe2; }
 canvas { display: block; }
-#network-status:not([hidden]) { position: fixed; z-index: 6; top: 50%; left: 50%; transform: translate(-50%,-50%); width: min(320px,80vw); padding: 16px; background: #14271e; color: #f4efe2; text-align: center; border: 1px solid #647769; border-radius: 12px; }
-#network-status p { margin: 0 0 12px; }
-#network-status button { min-height: 44px; padding: 5px 12px; border: 0; border-radius: 6px; cursor: pointer; }
+#network-status:not([hidden]), #picture-status:not([hidden]) { position: fixed; z-index: 6; top: 50%; left: 50%; transform: translate(-50%,-50%); width: min(320px,80vw); padding: 16px; background: #14271e; color: #f4efe2; text-align: center; border: 1px solid #647769; border-radius: 12px; }
+#network-status p, #picture-status p { margin: 0 0 12px; }
+#network-status button, #picture-status button { min-height: 44px; padding: 5px 12px; border: 0; border-radius: 6px; cursor: pointer; }
 #hud { position: fixed; z-index: 2; top: 10px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none; text-shadow: 0 1px 3px #000; }
 #score, #clock, #controlled, #controlled-1 { pointer-events: auto; }
 #player-edge, .player-edge {

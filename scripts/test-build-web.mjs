@@ -2,10 +2,12 @@
 // Unit & cross-platform (path.win32) dry-run tests for scripts/build-web.mjs and desktop/build.mjs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import {
   NARRATION_ASSET_LANGS,
   THREE_VERSION,
@@ -13,6 +15,7 @@ import {
   buildWeb,
   normalizeBuildRelayUrl,
   parseArgs,
+  readFileTable,
   readPrivateRelayDefault,
   resolveCacheDir,
   rewriteIndexHtml,
@@ -223,8 +226,95 @@ const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
         'song_autogkol.mp3', 'song_autogkol.ogg', 'song_glenti.mp3', 'song_glenti.ogg', 'song_rasa.mp3', 'song_rasa.ogg'],
       'staged assets/music must contain all 6 tracks (3 loops, 3 songs) in OGG and MP3',
     );
+    // A download without a relay is self-contained: no lasting addresses, no store, relative paths only.
+    assert.deepEqual(readdirSync(join(tmpStage, 'r')), [res.rel]);
+    assert.ok(!existsSync(join(tmpStage, 'r', res.rel, 'files.js')));
+    const page = readFileSync(join(tmpStage, 'index.html'), 'utf8');
+    assert.ok(!page.includes('files.js') && page.includes('"three": "./vendor/three/three.module.js"') && page.includes('src="assets/ui/'));
   } finally {
     rmSync(tmpStage, { recursive: true, force: true });
+  }
+}
+
+// 9. Lasting addresses: an update brings only what changed, and a published release folder is never written again
+{
+  const tmp = mkdtempSync(join(tmpdir(), 'papifa-store-test-'));
+  try {
+    const repo = join(tmp, 'repo'), target = join(tmp, 'www'), releases = join(target, 'r');
+    const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim();
+    const put = (file, text) => { mkdirSync(path.dirname(join(repo, 'game', file)), { recursive: true }); writeFileSync(join(repo, 'game', file), text); };
+    mkdirSync(repo); mkdirSync(target);
+    git('init', '-q');
+    cpSync(join(repoDir, 'game', 'index.html'), join(repo, 'game', 'index.html'));
+    put('src/menu.js', 'export {};'); put('src/hud.js', 'export const icon = `<img src="assets/ui/ioannis_home.webp" alt=""><img src="assets/none.webp">`;');
+    put('assets/models/a.glb', 'model a'); put('assets/models/b.glb', 'model b');
+    put('assets/ui/ioannis_home.webp', 'poster'); put('assets/narration/en/kickoff_1.mp3', 'voice');
+    let day = 0;
+    const publish = async (extra = []) => {
+      const res = await buildWeb(parseArgs(['--target', target, '--relay', 'wss://relay.example/papifa/net', '--site', 'none', ...extra], {}), { repo, platform: 'linux', env: process.env });
+      const at = new Date(Date.UTC(2020, 0, ++day)); utimesSync(join(releases, res.rel), at, at);
+      return res.rel;
+    };
+    const commit = (text) => { git('add', '-A'); git('commit', '-qm', text); };
+    const store = () => readdirSync(join(releases, 'f')).sort();
+
+    commit('one');
+    const one = await publish(), table = readFileTable(join(releases, one)), first = store();
+    assert.deepEqual(Object.keys(table), ['assets/models/a.glb', 'assets/models/b.glb', 'assets/narration/en/kickoff_1.mp3', 'assets/ui/ioannis_home.webp']);
+    assert.deepEqual(first, Object.values(table).sort());
+    for (const [file, name] of Object.entries(table)) {
+      assert.equal(name.split('.')[0], createHash('sha256').update(readFileSync(join(releases, one, file))).digest('hex').slice(0, 16));
+      assert.equal(statSync(join(releases, 'f', name)).ino, statSync(join(releases, one, file)).ino, 'the store costs no extra space');
+    }
+    const page = readFileSync(join(target, 'index.html'), 'utf8'), vendor = readFileSync(join(releases, one, 'vendor.txt'), 'utf8').trim();
+    assert.ok(page.indexOf('<base ') < page.indexOf('<script src="files.js">') && page.indexOf('<script src="files.js">') < page.indexOf('<script type="importmap">'));
+    assert.ok(page.includes(`"three": "../${vendor}/three.module.js"`) && page.includes(`src="../f/${table['assets/ui/ioannis_home.webp']}"`));
+    assert.ok(existsSync(join(releases, vendor, 'addons', 'loaders', 'GLTFLoader.js')) && existsSync(join(releases, one, 'vendor', 'three', 'three.module.js')));
+
+    assert.ok(readFileSync(join(releases, one, 'src', 'hud.js'), 'utf8').includes(`<img src="../f/${table['assets/ui/ioannis_home.webp']}" alt=""><img src="assets/none.webp">`));
+
+    // files.js in a page: own assets go to the store, everything else is left alone.
+    const asked = [];
+    class Img { set src(v) { asked.push(v); } get src() { return ''; } }
+    class Media { set src(v) { asked.push(v); } get src() { return ''; } }
+    const window = { fetch: (u) => { asked.push(u.url ?? String(u)); } }, base = `https://play.example/games/papifa/r/${one}/`;
+    vm.runInNewContext(readFileSync(join(releases, one, 'files.js'), 'utf8'), { window, document: { baseURI: base }, URL, Request, HTMLImageElement: Img, HTMLMediaElement: Media });
+    window.fetch('assets/models/a.glb'); window.fetch(new Request(base + 'assets/models/b.glb')); new Img().src = 'assets/ui/ioannis_home.webp';
+    window.fetch('assets/none.glb'); window.fetch('https://other.example/assets/models/a.glb'); new Media().src = 'blob:x';
+    const f = 'https://play.example/games/papifa/r/f/';
+    assert.deepEqual(asked, [f + table['assets/models/a.glb'], f + table['assets/models/b.glb'], f + table['assets/ui/ioannis_home.webp'], 'assets/none.glb', 'https://other.example/assets/models/a.glb', 'blob:x']);
+
+    put('assets/models/a.glb', 'model a, better'); commit('two');
+    const before = statSync(join(releases, one, 'files.js')).mtimeMs, two = await publish();
+    assert.deepEqual(store().filter((name) => !first.includes(name)), [readFileTable(join(releases, two))['assets/models/a.glb']], 'one changed file, one new address');
+    assert.equal(statSync(join(releases, one, 'files.js')).mtimeMs, before, 'the older release is untouched');
+
+    // Publishing the same commit again switches the page only.
+    writeFileSync(join(releases, two, 'marker'), 'x');
+    await publish();
+    assert.ok(existsSync(join(releases, two, 'marker')), 'a published folder is never written again');
+
+    put('src/menu.js', 'export const v = 3;'); commit('three'); await publish();
+    put('src/menu.js', 'export const v = 4;'); commit('four'); await publish();
+    assert.ok(!existsSync(join(releases, one)) && existsSync(join(releases, two)), 'three releases stay');
+    assert.ok(!store().includes(table['assets/models/a.glb']) && store().includes(table['assets/models/b.glb']), 'the store keeps what the three releases use');
+    assert.ok(existsSync(join(releases, vendor)));
+
+    // A staged build is self-contained also with a relay (desktop app); --store adds the store to try it out.
+    const relay = ['--relay', 'wss://relay.example/papifa/net', '--site', 'none', '--stage', join(tmp, 'stage')];
+    const alone = await buildWeb(parseArgs(relay, {}), { repo, platform: 'linux', env: process.env });
+    assert.deepEqual(readdirSync(join(tmp, 'stage', 'r')), [alone.rel]);
+    assert.ok(!existsSync(join(tmp, 'stage', 'r', alone.rel, 'files.js')));
+    await buildWeb(parseArgs([...relay, '--store'], {}), { repo, platform: 'linux', env: process.env });
+    assert.ok(readdirSync(join(tmp, 'stage', 'r')).includes('f') && readFileSync(join(tmp, 'stage', 'index.html'), 'utf8').includes('files.js'));
+
+    // A folder published before the store existed gets a page that works without it.
+    rmSync(join(releases, two, 'files.js'));
+    await publish(['--ref', two]);
+    const old = readFileSync(join(target, 'index.html'), 'utf8');
+    assert.ok(old.includes(`<base href="r/${two}/">`) && !old.includes('files.js') && old.includes('./vendor/three/three.module.js'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 }
 

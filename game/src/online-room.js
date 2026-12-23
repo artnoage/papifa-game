@@ -55,7 +55,7 @@ async function copyText(text, button, fallbackInput) {
 // Unified invite-code online lobby (all builds).
 // Builds configured with a relay silently fall back to the relay if direct WebRTC does not open within ~6.5 s
 // or drops mid-match, with no visible difference to players. Builds without a relay are direct-only.
-export function createRoomLobby(getSetup, startMatch, onLeaveToMenu = null) {
+export function createRoomLobby(getSetup, startMatch, onLeaveToMenu = null, onSettings = null) {
   const el = (id) => document.getElementById(id);
   const hostPanel = el('invite-host');
   const guestPanel = el('invite-guest');
@@ -182,6 +182,7 @@ export function createRoomLobby(getSetup, startMatch, onLeaveToMenu = null) {
       playing = true;
       overlay.hidden = true;
       if (role === 'guest') sendGuestReady();
+      if (!link?.alive && socket?.readyState !== WebSocket.OPEN) handleDirectDrop();   // the link broke while the pitch was loading
     } catch {
       if (myAttempt === attemptId) {
         if (playing) networkNotice('The pitch could not load.', false);
@@ -508,6 +509,7 @@ export function createRoomLobby(getSetup, startMatch, onLeaveToMenu = null) {
     say('Preparing reply code…');
 
     settings = unpacked.setup;
+    onSettings?.(settings);                 // the host's pitch can load while the codes travel
     sessionId = unpacked.sessionId;
     token = unpacked.token;
 

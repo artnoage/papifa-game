@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drawnTexture } from './drawn-texture.js';
 
 // Fixed seeds keep the field and its markings identical in a replay or rematch.
 export function randomSource(seed) {
@@ -12,11 +13,11 @@ function drawing(width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  return canvas.getContext('2d');
+  return canvas.getContext('2d', { willReadFrequently: true });
 }
 
 function texture(ctx, anisotropy = 1) {
-  const map = new THREE.CanvasTexture(ctx.canvas);
+  const map = drawnTexture(ctx);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = anisotropy;
   return map;
